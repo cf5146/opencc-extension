@@ -1,7 +1,13 @@
-// One serialized worker, one active configuration; termination reclaims WASM memory.
+// One serialized worker, one active configuration; memory-aware termination reclaims WASM memory.
 export function createWorkerEngine(
   create = () => new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" }),
+  options = {},
 ) {
+  const requestTimeoutMs = options.requestTimeoutMs ?? 120000;
+  const mmsegIdleMs = options.mmsegIdleMs ?? 300000;
+  const jiebaIdleMs = options.jiebaIdleMs ?? 180000;
+  const highMemoryIdleMs = options.highMemoryIdleMs ?? 15000;
+  const highMemoryBytes = options.highMemoryBytes ?? 192 * 1024 * 1024;
   let worker,
     config,
     waiting,
@@ -14,6 +20,10 @@ export function createWorkerEngine(
     worker?.terminate();
     worker = undefined;
     config = undefined;
+  };
+  const idleDelay = (cfg, memoryBytes) => {
+    if (typeof memoryBytes === "number" && memoryBytes >= highMemoryBytes) return highMemoryIdleMs;
+    return typeof cfg === "string" && cfg.endsWith("_jieba") ? jiebaIdleMs : mmsegIdleMs;
   };
   const convert = (next, texts) => {
     const job = queue
@@ -29,7 +39,7 @@ export function createWorkerEngine(
         return new Promise((resolve, reject) => {
           let settled = false;
           const key = ++id,
-            timer = setTimeout(() => fail(new Error("轉換逾時；原文保留。")), 120000);
+            timer = setTimeout(() => fail(new Error("轉換逾時；原文保留。")), requestTimeoutMs);
           const fail = (e) => {
             if (settled) return;
             settled = true;
@@ -49,7 +59,7 @@ export function createWorkerEngine(
             settled = true;
             clearTimeout(timer);
             waiting = undefined;
-            idle = setTimeout(reset, 60000);
+            idle = setTimeout(reset, idleDelay(next, data.memoryBytes));
             resolve(data.texts);
           };
           try {

@@ -9,7 +9,8 @@ const fake = vi.hoisted(() => ({
   convertActiveTab: vi.fn(),
   platform: {
     contextMenus: { ensureSelectionMenu: vi.fn(async () => {}), subscribe: vi.fn() },
-    tabs: { send: vi.fn() },
+    tabs: { send: vi.fn(async () => ({ kind: "no-op", count: 0, time: 0 })) },
+    scripting: { injectContentScript: vi.fn(async () => {}) },
   },
 }));
 vi.mock("wxt/browser", () => ({
@@ -98,6 +99,23 @@ it("background rejects obsolete dismiss settings actions", async () => {
     listener({ type: "official-settings", action: "dismiss" }, { url: "chrome-extension://test/popup.html" }, respond),
   ).toBe(true);
   await vi.waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith({ error: "未知的設定要求。" }));
+});
+it("background targets context-menu selection to exact frameId and retries once after fallback inject", async () => {
+  const { PlatformError } = await import("../src/platform/types.js");
+  let menuHandler!: (info: { menuItemId: string | number; tabId?: number; frameId?: number }) => void;
+  fake.platform.contextMenus.subscribe.mockImplementation((fn: typeof menuHandler) => {
+    menuHandler = fn;
+    return () => {};
+  });
+  fake.platform.tabs.send
+    .mockRejectedValueOnce(new PlatformError("no-receiver", "Receiving end does not exist"))
+    .mockResolvedValueOnce({ kind: "success", count: 1, time: 1 });
+  startOfficialBackground();
+  menuHandler({ menuItemId: "convert-selection", tabId: 7, frameId: 14 });
+  await vi.waitFor(() => expect(fake.platform.tabs.send).toHaveBeenCalledTimes(2));
+  expect(fake.platform.scripting.injectContentScript).toHaveBeenCalledWith(7, { frameIds: [14] });
+  expect(fake.platform.tabs.send).toHaveBeenNthCalledWith(1, 7, { type: "convert-selection" }, { frameId: 14 });
+  expect(fake.platform.tabs.send).toHaveBeenNthCalledWith(2, 7, { type: "convert-selection" }, { frameId: 14 });
 });
 it("content returns page results through a callback-only channel and ignores unrelated messages", async () => {
   let cleanup = () => {};

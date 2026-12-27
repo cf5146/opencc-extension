@@ -21,11 +21,54 @@ describe("convertActiveTab", () => {
     const result = await convertActiveTab(platform);
 
     expect(inject).toHaveBeenCalledOnce();
-    expect(inject).toHaveBeenCalledWith(11);
+    expect(inject).toHaveBeenCalledWith(11, { frameIds: [0] });
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenNthCalledWith(1, 11, { type: "convert-page" });
-    expect(send).toHaveBeenNthCalledWith(2, 11, { type: "convert-page" });
+    expect(send).toHaveBeenNthCalledWith(1, 11, { type: "convert-page" }, { frameId: 0 });
+    expect(send).toHaveBeenNthCalledWith(2, 11, { type: "convert-page" }, { frameId: 0 });
     expect(result).toEqual({ kind: "success", count: 3, time: 12 });
+  });
+
+  it("fans out across multiple HTTP frames, injects only missing frames, and sums converted counts", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "success", count: 4, time: 10 })
+      .mockRejectedValueOnce(new PlatformError("no-receiver", "Receiving end does not exist"))
+      .mockResolvedValueOnce({ kind: "success", count: 5, time: 15 });
+    const inject = vi.fn().mockResolvedValue(undefined);
+    const listHttpFrameIds = vi.fn().mockResolvedValue([0, 12]);
+    const platform = createFakePlatform({
+      tabs: {
+        getActive: vi.fn().mockResolvedValue({ id: 21, url: "https://example.com" }),
+        send,
+      },
+      scripting: { listHttpFrameIds, injectContentScript: inject },
+    });
+
+    const result = await convertActiveTab(platform);
+
+    expect(listHttpFrameIds).toHaveBeenCalledWith(21);
+    expect(inject).toHaveBeenCalledOnce();
+    expect(inject).toHaveBeenCalledWith(21, { frameIds: [12] });
+    expect(send).toHaveBeenCalledWith(21, { type: "convert-page" }, { frameId: 0 });
+    expect(send).toHaveBeenCalledWith(21, { type: "convert-page" }, { frameId: 12 });
+    expect(result).toEqual({ kind: "success", count: 9, time: 15 });
+  });
+
+  it("keeps top-frame success even if a sandboxed iframe refuses injection", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "success", count: 6, time: 12 })
+      .mockRejectedValueOnce(new PlatformError("no-receiver", "Receiving end does not exist"));
+    const inject = vi.fn().mockRejectedValue(new PlatformError("permission-denied", "sandboxed frame"));
+    const platform = createFakePlatform({
+      tabs: {
+        getActive: vi.fn().mockResolvedValue({ id: 22, url: "https://example.com" }),
+        send,
+      },
+      scripting: { listHttpFrameIds: vi.fn().mockResolvedValue([0, 99]), injectContentScript: inject },
+    });
+
+    await expect(convertActiveTab(platform)).resolves.toEqual({ kind: "success", count: 6, time: 12 });
   });
 
   it("returns no-active-tab without messaging or injection", async () => {

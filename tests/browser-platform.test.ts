@@ -351,4 +351,23 @@ describe("browser platform", () => {
     expect(onClicked.listenerCount()).toBe(0);
     expect(onClicked.removeListener).toHaveBeenCalledWith(onClicked.addListener.mock.calls[0]![0]);
   });
+
+  it("forwards frameId to tabs.sendMessage when provided and lists sorted HTTP/HTTPS frameIds", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ kind: "success", count: 2, time: 1 });
+    const executeScript = vi.fn().mockResolvedValue([
+      { frameId: 12, result: "https:" },
+      { frameId: 0, result: "http:" },
+      { frameId: 5, result: "about:blank" },
+      { frameId: 12, result: "https:" },
+    ]);
+    const platform = createBrowserPlatform({
+      tabs: { sendMessage },
+      scripting: { executeScript },
+    } as never);
+
+    await platform.tabs.send(7, { type: "convert-selection" }, { frameId: 12 });
+    expect(sendMessage).toHaveBeenCalledWith(7, { type: "convert-selection" }, { frameId: 12 });
+
+    await expect(platform.scripting.listHttpFrameIds(7)).resolves.toEqual([0, 12]);
+  });
 });

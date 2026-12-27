@@ -71,14 +71,14 @@ export async function verifyBuildOutput(browser, root = process.cwd()) {
     !Array.isArray(contentScript?.js) ||
     contentScript.js.length === 0 ||
     contentScript.run_at !== "document_idle" ||
-    contentScript.all_frames !== false ||
+    contentScript.all_frames !== true ||
     !Array.isArray(contentScript.matches) ||
     contentScript.matches.length !== 2 ||
     !contentScript.matches.includes(httpMatch) ||
     !contentScript.matches.includes(httpsMatch) ||
     (contentScript.css !== undefined && !Array.isArray(contentScript.css))
   ) {
-    throw new Error(`${browser}: static top-frame content script is incorrect`);
+    throw new Error(`${browser}: static content script is incorrect`);
   }
   requiredFiles.push(...contentScript.js, ...(contentScript.css ?? []));
 

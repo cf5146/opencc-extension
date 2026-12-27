@@ -70,3 +70,42 @@ it("ignores late events from a failed old worker after a replacement succeeds", 
     e.dispose();
   }
 });
+it("uses mode-tiered idle timeouts (5m mmseg, 3m Jieba) and 15s reclamation at >= 192 MiB", async () => {
+  vi.useFakeTimers();
+  try {
+    const workers: any[] = [];
+    let reportedBytes = 64 * 1024 * 1024;
+    const e = createWorkerEngine(() => {
+      const w: any = {
+        terminate: vi.fn(),
+        postMessage: (r: any) =>
+          queueMicrotask(() => w.onmessage({ data: { id: r.id, texts: r.texts, memoryBytes: reportedBytes } })),
+      };
+      workers.push(w);
+      return w;
+    });
+
+    await e.convert("s2t", ["汉"]);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(workers[0].terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(workers[0].terminate).toHaveBeenCalledOnce();
+
+    reportedBytes = 120 * 1024 * 1024;
+    await e.convert("s2twp_jieba", ["汉"]);
+    await vi.advanceTimersByTimeAsync(179_000);
+    expect(workers[1].terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(workers[1].terminate).toHaveBeenCalledOnce();
+
+    reportedBytes = 192 * 1024 * 1024;
+    await e.convert("s2twp_jieba", ["汉"]);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(workers[2].terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(workers[2].terminate).toHaveBeenCalledOnce();
+    e.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});

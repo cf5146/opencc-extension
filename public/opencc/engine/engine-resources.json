@@ -42,7 +42,7 @@
     },
     {
       "path": "adapter/runtime.mjs",
-      "sha256": "ff3f7dd4c0fbd6608534261c0e8b8207d18b5661b3b621393c71a7d753490068"
+      "sha256": "2744c5b96b2bd1158040746ebcbdc6f6e51e31a6c509e0dad38f27a83e9bedeb"
     }
   ],
   "artifacts": [
@@ -58,8 +58,8 @@
     },
     {
       "path": "runtime.mjs",
-      "bytes": 3102,
-      "sha256": "ff3f7dd4c0fbd6608534261c0e8b8207d18b5661b3b621393c71a7d753490068"
+      "bytes": 6295,
+      "sha256": "2744c5b96b2bd1158040746ebcbdc6f6e51e31a6c509e0dad38f27a83e9bedeb"
     }
   ],
   "resources": [
