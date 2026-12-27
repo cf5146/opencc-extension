@@ -2,7 +2,9 @@ export function normalizeHostname(url: string): string | undefined {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
-    return parsed.hostname.toLowerCase().replace(/\.+$/, "") || undefined;
+    let end = parsed.hostname.length;
+    while (end > 0 && parsed.hostname.charCodeAt(end - 1) === 46) end--;
+    return parsed.hostname.slice(0, end).toLowerCase() || undefined;
   } catch {
     return undefined;
   }

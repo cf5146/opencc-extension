@@ -1,15 +1,5 @@
 import { normalizeHostname, normalizeSiteHostname } from "./hostname.js";
-import {
-  ALL_PRESETS,
-  BUNDLED_PRESETS,
-  JIEBA_PRESETS,
-  PRESETS,
-  isBundledPreset,
-  isPreset,
-  supportsJieba,
-  type Mode,
-  type Preset,
-} from "./presets.js";
+import { isBundledPreset, supportsJieba, type Mode, type Preset } from "./presets.js";
 
 export interface ConversionOptions {
   preset: Preset;
@@ -69,16 +59,5 @@ export function effectiveOptions(s: OfficialSettings, url: string): ConversionOp
   return host && Object.hasOwn(s.sites, host) ? s.sites[host] : undefined;
 }
 
-export {
-  ALL_PRESETS,
-  BUNDLED_PRESETS,
-  JIEBA_PRESETS,
-  PRESETS,
-  isBundledPreset,
-  isPreset,
-  normalizeHostname,
-  normalizeSiteHostname,
-  supportsJieba,
-  type Mode,
-  type Preset,
-};
+export { ALL_PRESETS, BUNDLED_PRESETS, JIEBA_PRESETS, PRESETS, isPreset } from "./presets.js";
+export { isBundledPreset, normalizeHostname, normalizeSiteHostname, supportsJieba, type Mode, type Preset };

@@ -72,7 +72,7 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
     if (!node.isConnected || node.parentElement?.closest(excluded)) return false;
     if (/\p{Script=Han}/u.test(node.data)) return true;
     const rec = originals.get(node);
-    return rec !== undefined && rec.lastValue === node.data && /\p{Script=Han}/u.test(rec.original);
+    return rec?.lastValue === node.data && /\p{Script=Han}/u.test(rec.original);
   };
 
   const validateOutput = (output: string[], length: number) => {
@@ -116,7 +116,7 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
 
     const baseOriginal = (s: Snapshot) => {
       const rec = originals.get(s.node);
-      return rec && rec.lastValue === s.value ? rec.original : s.source;
+      return rec?.lastValue === s.value ? rec.original : s.source;
     };
 
     const recordOriginal = (s: Snapshot, next: string, wrote: boolean) => {
@@ -167,7 +167,7 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
 
   const fullSnapshot = (node: Text): Snapshot => {
     const rec = originals.get(node);
-    const source = rec && rec.lastValue === node.data ? rec.original : node.data;
+    const source = rec?.lastValue === node.data ? rec.original : node.data;
     return {
       node,
       value: node.data,

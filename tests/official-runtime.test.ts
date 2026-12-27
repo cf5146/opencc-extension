@@ -87,7 +87,7 @@ describe("runtime.mjs on-demand resource mounting", () => {
     });
     try {
       expect(written.size).toBe(manifest.resources.length);
-      expect(reads.filter((r) => r.startsWith("resources/")).length).toBe(manifest.resources.length);
+      expect(reads.filter((r) => r.startsWith("resources/"))).toHaveLength(manifest.resources.length);
     } finally {
       session.close();
     }

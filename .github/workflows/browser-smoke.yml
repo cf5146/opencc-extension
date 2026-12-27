@@ -53,7 +53,7 @@ jobs:
           PW_BROWSER: ${{ matrix.browser }}
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
-          npm --prefix "$RUNNER_TEMP/pw" install --no-save --ignore-scripts playwright@1.55.0
+          npm --prefix "$RUNNER_TEMP/pw" install --no-save --ignore-scripts playwright@1.66.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps "$PW_BROWSER"
           echo "PLAYWRIGHT_PATH=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
       - name: Run live browser smoke checks

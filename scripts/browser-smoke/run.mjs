@@ -101,8 +101,8 @@ function createFixtureServers() {
 function findEdgeExecutable() {
   const candidates = [
     process.env.EDGE_EXECUTABLE,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    String.raw`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+    String.raw`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
   ].filter(Boolean);
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
@@ -548,6 +548,48 @@ async function runExtensionChecks({
   }
 }
 
+function findCdpFrameId(node, urlFragment) {
+  if (node.frame?.url?.includes(urlFragment)) return node.frame.id;
+  for (const child of node.childFrames || []) {
+    const match = findCdpFrameId(child, urlFragment);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+async function evalCdpTarget(cdp, sessionId, expression, contextId = undefined) {
+  const res = await cdp.send(
+    "Runtime.evaluate",
+    {
+      expression,
+      ...(contextId !== undefined ? { contextId } : {}),
+      awaitPromise: true,
+      returnByValue: true,
+    },
+    sessionId,
+  );
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || "CDP eval error");
+  }
+  return res.result?.value;
+}
+
+async function evalEdgeTargetOrFrame(cdp, target, sid, urlFragment, expression) {
+  if (target.url.includes(urlFragment)) {
+    return { found: true, value: await evalCdpTarget(cdp, sid, expression) };
+  }
+  if (target.type !== "page") return { found: false };
+  const tree = await cdp.send("Page.getFrameTree", {}, sid);
+  const frameId = findCdpFrameId(tree.frameTree, urlFragment);
+  if (!frameId) return { found: false };
+  const { executionContextId } = await cdp.send(
+    "Page.createIsolatedWorld",
+    { frameId, worldName: "smoke-inspect", grantUniversalAccess: true },
+    sid,
+  );
+  return { found: true, value: await evalCdpTarget(cdp, sid, expression, executionContextId) };
+}
+
 async function runEdgeCdp(extDir, fixtures) {
   const exe = findEdgeExecutable();
   const profileDir = await fsp.mkdtemp(path.join(os.tmpdir(), "opencc-edge-smoke-"));
@@ -606,10 +648,9 @@ async function runEdgeCdp(extDir, fixtures) {
     const expectedPresetCount = await countBundledPresets(extDir);
     cdp.on("Target.detachedFromTarget", ({ targetId, sessionId }) => {
       if (targetId) frameSessions.delete(targetId);
-      if (sessionId) {
-        for (const [id, sid] of frameSessions) {
-          if (sid === sessionId) frameSessions.delete(id);
-        }
+      if (!sessionId) return;
+      for (const [id, sid] of frameSessions) {
+        if (sid === sessionId) frameSessions.delete(id);
       }
     });
     await cdp.send("Target.setDiscoverTargets", { discover: true });
@@ -620,25 +661,10 @@ async function runEdgeCdp(extDir, fixtures) {
     popupSessionId = await attachTarget(popupTargetId);
     await cdp.send("Page.enable", {}, popupSessionId);
 
-    const evalInTarget = async (sessionId, expression) => {
-      const res = await cdp.send(
-        "Runtime.evaluate",
-        {
-          expression,
-          awaitPromise: true,
-          returnByValue: true,
-        },
-        sessionId,
-      );
-      if (res.exceptionDetails) {
-        throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || "CDP eval error");
-      }
-      return res.result?.value;
-    };
-
     const waitPopupReady = () =>
       waitFor(() =>
-        evalInTarget(
+        evalCdpTarget(
+          cdp,
           popupSessionId,
           `location.href.startsWith(${JSON.stringify(popupUrl)}) && document.readyState === "complete" && Boolean((globalThis.browser ?? globalThis.chrome)?.storage?.local)`,
         ),
@@ -647,47 +673,17 @@ async function runEdgeCdp(extDir, fixtures) {
 
     const evalInFrameByUrl = async (urlFragment, expression) => {
       const { targetInfos } = await cdp.send("Target.getTargets");
-      // For same-origin/cross-origin iframes in CDP, pages and OOPiFs appear as page/iframe targets,
-      // while same-origin iframes live inside the parent target's Page.getFrameTree.
       let lastError;
-      for (const t of targetInfos.filter((x) => x.type === "page" || x.type === "iframe")) {
-        if (!t.url.startsWith("http://")) continue;
+      for (const t of targetInfos) {
+        if ((t.type !== "page" && t.type !== "iframe") || !t.url.startsWith("http://")) continue;
         try {
           if (!frameSessions.has(t.targetId)) {
-            frameSessions.set(t.targetId, await attachTarget(t.targetId));
-            await cdp.send("Page.enable", {}, frameSessions.get(t.targetId));
+            const sid = await attachTarget(t.targetId);
+            frameSessions.set(t.targetId, sid);
+            await cdp.send("Page.enable", {}, sid);
           }
-          const sid = frameSessions.get(t.targetId);
-          if (t.url.includes(urlFragment)) {
-            return await evalInTarget(sid, expression);
-          }
-          if (t.type !== "page") continue;
-          const tree = await cdp.send("Page.getFrameTree", {}, sid);
-          const findFrame = (node) => {
-            if (node.frame?.url?.includes(urlFragment)) return node.frame.id;
-            for (const child of node.childFrames || []) {
-              const match = findFrame(child);
-              if (match) return match;
-            }
-            return undefined;
-          };
-          const frameId = findFrame(tree.frameTree);
-          if (frameId) {
-            const { executionContextId } = await cdp.send(
-              "Page.createIsolatedWorld",
-              { frameId, worldName: "smoke-inspect", grantUniversalAccess: true },
-              sid,
-            );
-            const res = await cdp.send(
-              "Runtime.evaluate",
-              { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true },
-              sid,
-            );
-            if (res.exceptionDetails) {
-              throw new Error(res.exceptionDetails.exception?.description || "CDP frame eval failed");
-            }
-            return res.result?.value;
-          }
+          const result = await evalEdgeTargetOrFrame(cdp, t, frameSessions.get(t.targetId), urlFragment, expression);
+          if (result.found) return result.value;
         } catch (error) {
           lastError = error;
           frameSessions.delete(t.targetId);
@@ -703,7 +699,7 @@ async function runEdgeCdp(extDir, fixtures) {
         await cdp.send("Page.reload", {}, popupSessionId);
         await waitPopupReady();
       },
-      evalInPopup: (expression) => evalInTarget(popupSessionId, expression),
+      evalInPopup: (expression) => evalCdpTarget(cdp, popupSessionId, expression),
       evalInFrameByUrl,
       close: cleanupEdge,
     });
