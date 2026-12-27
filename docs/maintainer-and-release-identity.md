@@ -11,12 +11,12 @@ This is independently maintained software. The repository does not imply that To
 
 ## Distribution status
 
-| Channel                | Identity and status                                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| GitHub                 | [cf5146/opencc-extension/releases](https://github.com/cf5146/opencc-extension/releases); the existing release workflows publish here |
-| Chrome Web Store       | No verified listing for this fork is linked or configured in this repository                                                         |
-| Microsoft Edge Add-ons | No verified listing for this fork is linked or configured in this repository                                                         |
-| Firefox / AMO          | New configured ID: `opencc-extension@cf5146`; not submitted, registered or signed                                                    |
+| Channel                | Identity and status                                                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub                 | [cf5146/opencc-extension/releases](https://github.com/cf5146/opencc-extension/releases); the existing release workflows publish here                       |
+| Chrome Web Store       | No verified listing configured yet; submission checklist and justifications in [store-and-amo-readiness.md](./store-and-amo-readiness.md)                  |
+| Microsoft Edge Add-ons | No verified listing configured yet; submission checklist and justifications in [store-and-amo-readiness.md](./store-and-amo-readiness.md)                  |
+| Firefox / AMO          | New configured ID: `opencc-extension@cf5146`; not submitted, registered or signed; checklist in [store-and-amo-readiness.md](./store-and-amo-readiness.md) |
 
 A GitHub Release ZIP is a build artifact, not a signed Firefox XPI or a browser-store approval. The existing workflows do not submit to browser stores or contain an AMO signing configuration. Browser publisher accounts, credentials and listing ownership remain separate from GitHub repository ownership.
 
@@ -26,7 +26,7 @@ A GitHub Release ZIP is a build artifact, not a signed Firefox XPI or a browser-
 
 Firefox MV3 requires a developer-chosen ID before signing; the ID can be set locally before applying. AMO checks uniqueness during first submission/signing. The chosen string has not been reserved or confirmed available. See [Mozilla's ID documentation](https://extensionworkshop.com/documentation/develop/extensions-and-the-add-on-id/) and [manifest ID format](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings#id).
 
-An ID change creates a separate add-on identity, including its own updates and storage. There is no automatic migration from the original author's add-on. The existing legacy-settings retention applies within one extension's storage, not across different add-on IDs. Once the new ID is accepted for signing, keep it stable for subsequent updates.
+An ID change creates a separate add-on identity, including its own updates and storage. There is no automatic migration from the original author's add-on. Within this extension's own storage, `officialOpenCC` version 3 seamlessly upgrades version-2 rules, while earlier pre-official legacy settings are retired. Once the new ID is accepted for signing, keep it stable for subsequent updates.
 
 The Firefox manifest also declares `data_collection_permissions.required: ["none"]`, matching local conversion and local settings without transmitting data outside the extension for storage or processing. Mozilla requires the declaration for new AMO submissions; local access to page text is still part of conversion. Review this declaration if future behavior introduces external data transmission. See [Mozilla's manifest documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings#data_collection_permissions).
 
