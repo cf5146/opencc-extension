@@ -1,16 +1,25 @@
-# Official OpenCC source feasibility probe
+# Official OpenCC WASM Engine Toolchain & Provenance
 
-This is phase 1 of the approved conversion rewrite evaluation. It changes no production engine, popup, settings, DOM traversal, or release pipeline. The existing application still runs its original converter.
+This directory contains the pinned build adapter, Emscripten bootstrapper, manifest generator, and native OpenCC 1.4.2 parity evaluation scripts for the official `BYVoid/OpenCC` WASM engine integrated into the extension (`public/opencc/engine/`).
 
 ## Fixed inputs
 
 - BYVoid/OpenCC `ver.1.4.2`, commit `025f371dc76b598d77384fbdab90c937471844d8`; official working tree must be clean.
 - Emscripten 4.0.22 / emsdk commit `15915cad554b707837024dc2758b6a1c5b94b036`; Python 3.13.9, CMake 3.31.10, Ninja 1.13.0.
-- Tested host: Debian 13.6 x86_64 WSL, GCC 14, Windows Node 26.12.1, Edge 155.0.4283.62. This is a verified environment, not a promise of identical binaries on arbitrary hosts.
-- Five official configurations (`s2t`, `s2tw`, `s2twp`, `s2hk`, `tw2sp`), each with mmseg and Jieba. Library default `includeTofuRiskDictionaries=true`.
+- Adapter build parameters (added in the v3 overhaul): `OPENCC_INITIAL_MEMORY` (default `16777216` / 16 MiB) and `OPENCC_OPT_LEVEL` (`-O2` default or `-O3`, applied across both `libopencc` and `opencc_browser`).
+- `prepare.mjs` packages all 11 official Chinese presets (`s2t`, `s2tw`, `s2twp`, `s2hk`, `tw2sp`, `t2s`, `tw2s`, `hk2s`, `hk2sp`, `t2tw`, `t2hk`) alongside upstream-only `*_jieba.json` configs verified in `plugins/jieba/data/config/` (`s2t`, `s2tw`, `s2twp`, `s2hk`, `tw2sp`, `hk2sp`), with `includeTofuRiskDictionaries=true`.
+- Note: the currently checked-in `public/opencc/engine/opencc.wasm` and `engine-resources.json` retain the verified 5-preset 64 MiB lock (`artifact-lock.json`, with original `adapter/CMakeLists.txt` and `adapter/build.sh` commits) until the remote 11-preset GitHub Actions artifact from `.github/workflows/build-official-engine.yml` is downloaded and staged via `npm run update:official`.
 - Fixtures are snapshots of `test/testcases/testcases.json` and `plugins/jieba/tests/data/jieba_comparison_testcases.json` at the fixed commit. Their original JSON/JSONC bytes and hashes are retained. `fixtures/LICENSE.opencc` applies to the snapshots.
 
-## Build on WSL
+## Remote CI Matrix Build & Comparison (`-O2` vs `-O3`)
+
+Run `.github/workflows/build-official-engine.yml` on GitHub Actions (`ubuntu-latest`) via pull request or `workflow_dispatch`:
+
+- Builds both `-O2` and `-O3` candidates at `OPENCC_INITIAL_MEMORY` (default 16 MiB).
+- Evaluates each candidate with `compare-build.mjs` against native `opencc@1.4.2` + `opencc-jieba@1.4.2` parity and warm 100k-char median timing.
+- `compare-build.mjs --compare` accepts `-O3` only when `-O3` passes 100% native parity, achieves at least 2% faster total warm conversion time than `-O2`, and grows `opencc.wasm` by at most 15% (otherwise automatically falling back to `-O2`).
+
+## Build on Linux / WSL
 
 Host GCC/G++, curl, git, tar, and standard Linux utilities are prerequisites. Use a dedicated ext4 cache, not the Windows mount, for tools and build directories. Neither script changes shell profiles or installs system packages. Initial source/tool downloads need network; conversion after packaging does not.
 
@@ -29,7 +38,7 @@ For a genuinely fresh compilation with the existing toolchain:
 OPENCC_BUILD_DIR="$BASE/check-wasm" OPENCC_NATIVE_BUILD_DIR="$BASE/check-native" bash reproduce.sh "$BASE"
 ```
 
-Compare all resource/artifact hashes against `artifact-lock.json`. The recorded local fresh rebuild matched all 32 files byte for byte. This does not establish cross-platform reproducibility.
+Compare all resource/artifact hashes against `artifact-lock.json` before committing an updated engine bundle.
 
 ## Verify on Windows
 
@@ -50,7 +59,7 @@ Native npm packages `opencc@1.4.2` and `opencc-jieba@1.4.2` supply the independe
 
 ## Boundary and limits
 
-- Official core and `JiebaSegmentation.cpp` are unchanged. A small static factory replaces native `dlopen` discovery; only five named configurations are exposed.
+- Official core and `JiebaSegmentation.cpp` source files are unchanged. `adapter/plugin-static.cpp` replaces native `dlopen` plugin discovery for verified upstream configurations.
 - Complete UTF-8 inputs use heap allocation and explicit byte lengths. No truncation, chunking, mode fallback, CDN, or external model fetching occurs.
 - Official `Segments` still uses NUL-terminated strings internally. Embedded NUL and malformed UTF-16 are rejected before conversion rather than silently losing text. Preserve the original text when integrating errors into the product.
 - WASM output is borrowed from a converter; JavaScript copies it before the next call. Input allocations are freed in `finally`, handles in `close()`.

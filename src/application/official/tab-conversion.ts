@@ -34,13 +34,23 @@ async function discoverFrameIds(platform: ExtensionPlatform, tabId: number): Pro
   }
 }
 
-function aggregateFrameResults(responses: ConversionResponse[], failures: ConversionResponse[]): ConversionResponse {
+interface FrameResult {
+  frameId: number;
+  response: ConversionResponse;
+}
+
+function aggregateFrameResults(results: FrameResult[], failures: ConversionResponse[]): ConversionResponse {
+  const topFrame = results.find((entry) => entry.frameId === 0)?.response;
+  if (topFrame && (topFrame.kind === "reload-required" || topFrame.kind === "internal-failure")) {
+    return topFrame;
+  }
+
   let converted = 0;
   let maxSuccessTime = 0;
   let maxNoOpTime = 0;
   let sawNoOp = false;
 
-  for (const response of responses) {
+  for (const { response } of results) {
     if (response.kind === "success") {
       converted += response.count;
       maxSuccessTime = Math.max(maxSuccessTime, response.time);
@@ -51,9 +61,9 @@ function aggregateFrameResults(responses: ConversionResponse[], failures: Conver
   }
 
   if (converted > 0) return { kind: "success", count: converted, time: maxSuccessTime };
-  const reloadRequired = responses.find((r) => r.kind === "reload-required");
+  const reloadRequired = results.find((entry) => entry.response.kind === "reload-required")?.response;
   if (reloadRequired) return reloadRequired;
-  const internalFailure = responses.find((r) => r.kind === "internal-failure");
+  const internalFailure = results.find((entry) => entry.response.kind === "internal-failure")?.response;
   if (internalFailure) return internalFailure;
   if (sawNoOp) return { kind: "no-op", count: 0, time: maxNoOpTime };
   return failures[0] ?? { kind: "no-op", count: 0, time: 0 };
@@ -76,14 +86,14 @@ export async function convertActiveTab(platform: ExtensionPlatform): Promise<Con
   const discovered = await discoverFrameIds(platform, tab.id);
   if (!Array.isArray(discovered)) return discovered;
 
-  const responses: ConversionResponse[] = [];
+  const results: FrameResult[] = [];
   const failures: ConversionResponse[] = [];
   const missingFrameIds: number[] = [];
 
   await Promise.all(
     discovered.map(async (frameId) => {
       try {
-        responses.push(await platform.tabs.send(tab.id, convertPageMessage, { frameId }));
+        results.push({ frameId, response: await platform.tabs.send(tab.id, convertPageMessage, { frameId }) });
       } catch (error) {
         if (error instanceof PlatformError && error.code === "no-receiver") {
           missingFrameIds.push(frameId);
@@ -96,21 +106,40 @@ export async function convertActiveTab(platform: ExtensionPlatform): Promise<Con
 
   if (missingFrameIds.length > 0) {
     missingFrameIds.sort((left, right) => left - right);
-    try {
-      await platform.scripting.injectContentScript(tab.id, { frameIds: missingFrameIds });
+    const sendAfterInject = async (frameIds: number[]) => {
       await Promise.all(
-        missingFrameIds.map(async (frameId) => {
+        frameIds.map(async (frameId) => {
           try {
-            responses.push(await platform.tabs.send(tab.id, convertPageMessage, { frameId }));
+            results.push({ frameId, response: await platform.tabs.send(tab.id, convertPageMessage, { frameId }) });
           } catch {
             failures.push(unavailable("protected-page"));
           }
         }),
       );
+    };
+
+    try {
+      await platform.scripting.injectContentScript(tab.id, { frameIds: missingFrameIds });
+      await sendAfterInject(missingFrameIds);
     } catch (error) {
-      failures.push(mapInjectionFailure(error));
+      const mapped = mapInjectionFailure(error);
+      if (missingFrameIds.length > 1 && mapped.kind === "unavailable" && mapped.reason === "protected-page") {
+        // Isolate a single inaccessible/sandboxed subframe so top frame 0 still converts.
+        await Promise.all(
+          missingFrameIds.map(async (frameId) => {
+            try {
+              await platform.scripting.injectContentScript(tab.id, { frameIds: [frameId] });
+              results.push({ frameId, response: await platform.tabs.send(tab.id, convertPageMessage, { frameId }) });
+            } catch (frameError) {
+              failures.push(mapInjectionFailure(frameError));
+            }
+          }),
+        );
+      } else {
+        failures.push(mapped);
+      }
     }
   }
 
-  return aggregateFrameResults(responses, failures);
+  return aggregateFrameResults(results, failures);
 }

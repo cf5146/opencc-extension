@@ -1,3 +1,5 @@
+import type { ConversionOptions, OfficialSettings } from "../application/official/settings.js";
+
 export type UnavailableReason =
   | "no-active-tab"
   | "unsupported-scheme"
@@ -25,12 +27,12 @@ export interface OfficialConvertRequest {
 export type OfficialConvertResponse = { texts: string[] } | { error: string };
 
 export type OfficialSettingsAction =
-  | { action: "defaults"; options: { preset: string; mode: string }; hostname?: string }
-  | { action: "site"; hostname: string; options: { preset: string; mode: string } | null };
+  | { action: "defaults"; options: ConversionOptions; hostname?: string }
+  | { action: "site"; hostname: string; options: ConversionOptions | null };
 
 export type OfficialSettingsRequest = { type: "official-settings" } & OfficialSettingsAction;
 
-export type OfficialSettingsResponse = { settings: unknown } | { error: string };
+export type OfficialSettingsResponse = { settings: OfficialSettings } | { error: string };
 
 export interface OffscreenConvertRequest {
   target: "opencc-offscreen";

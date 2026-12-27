@@ -71,6 +71,47 @@ describe("convertActiveTab", () => {
     await expect(convertActiveTab(platform)).resolves.toEqual({ kind: "success", count: 6, time: 12 });
   });
 
+  it("prioritizes top-frame reload-required over subframe success", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "reload-required" })
+      .mockResolvedValueOnce({ kind: "success", count: 2, time: 8 });
+    const platform = createFakePlatform({
+      tabs: {
+        getActive: vi.fn().mockResolvedValue({ id: 23, url: "https://example.com" }),
+        send,
+      },
+      scripting: { listHttpFrameIds: vi.fn().mockResolvedValue([0, 12]), injectContentScript: vi.fn() },
+    });
+
+    await expect(convertActiveTab(platform)).resolves.toEqual({ kind: "reload-required" });
+  });
+
+  it("isolates a failing frame during batched missing-frame injection so top frame still converts", async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new PlatformError("no-receiver", "Receiving end does not exist"))
+      .mockRejectedValueOnce(new PlatformError("no-receiver", "Receiving end does not exist"))
+      .mockResolvedValueOnce({ kind: "success", count: 7, time: 11 });
+    const inject = vi
+      .fn()
+      .mockRejectedValueOnce(new PlatformError("request-failed", "Frame 99 closed"))
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new PlatformError("request-failed", "Frame 99 closed"));
+    const platform = createFakePlatform({
+      tabs: {
+        getActive: vi.fn().mockResolvedValue({ id: 24, url: "https://example.com" }),
+        send,
+      },
+      scripting: { listHttpFrameIds: vi.fn().mockResolvedValue([0, 99]), injectContentScript: inject },
+    });
+
+    await expect(convertActiveTab(platform)).resolves.toEqual({ kind: "success", count: 7, time: 11 });
+    expect(inject).toHaveBeenNthCalledWith(1, 24, { frameIds: [0, 99] });
+    expect(inject).toHaveBeenNthCalledWith(2, 24, { frameIds: [0] });
+    expect(inject).toHaveBeenNthCalledWith(3, 24, { frameIds: [99] });
+  });
+
   it("returns no-active-tab without messaging or injection", async () => {
     const getActive = vi.fn().mockResolvedValue(undefined);
     const send = vi.fn();

@@ -31,6 +31,7 @@ target_sources(libopencc PRIVATE
 target_include_directories(libopencc PRIVATE
   "${OPENCC_SOURCE_DIR}/plugins/jieba/include"
   "${OPENCC_SOURCE_DIR}/plugins/jieba/deps/cppjieba/include")
+target_compile_options(libopencc PRIVATE "${OPENCC_OPT_LEVEL}")
 add_executable(opencc_browser binding.cpp)
 target_link_libraries(opencc_browser PRIVATE libopencc)
 target_compile_options(opencc_browser PRIVATE -fexceptions "${OPENCC_OPT_LEVEL}")

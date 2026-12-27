@@ -6,8 +6,8 @@ Terms used by the current official-engine product.
 ## 用語 / Language
 
 **預設組態 / Preset**：
-指定中文轉換方向與用詞規則的官方命名設定（含 `s2t`、`s2tw`、`s2twp`、`s2hk`、`tw2sp`、`t2s`、`tw2s`、`hk2s`、`hk2sp`、`t2tw`、`t2hk`）。
-An officially named configuration specifying conversion direction and vocabulary rules (`s2t`, `s2tw`, `s2twp`, `s2hk`, `tw2sp`, `t2s`, `tw2s`, `hk2s`, `hk2sp`, `t2tw`, `t2hk`).
+指定中文轉換方向與用詞規則的官方命名設定（完整目錄含 11 組：`s2t`、`s2tw`、`s2twp`、`s2hk`、`tw2sp`、`t2s`、`tw2s`、`hk2s`、`hk2sp`、`t2tw`、`t2hk`；目前隨附資產包含前 5 組，其餘 6 組將於遠端 11 組態 WASM 套件更新後提供）。
+An officially named configuration specifying conversion direction and vocabulary rules (11 presets cataloged: `s2t`, `s2tw`, `s2twp`, `s2hk`, `tw2sp`, `t2s`, `tw2s`, `hk2s`, `hk2sp`, `t2tw`, `t2hk`; the first 5 are currently bundled until the 11-preset remote WASM build is staged).
 _避免 / Avoid_：任意來源／目標配對 / Arbitrary source/target pair.
 
 **分詞方式 / Segmentation mode**：

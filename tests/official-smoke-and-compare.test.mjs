@@ -40,6 +40,16 @@ describe("remote WASM optimization gate", () => {
         label: "O3",
         wasmBytes: 680000,
         parityPassed: false,
+        parityError: "mismatch on s2twp",
+        totalWarmMs: 0,
+      }),
+    ).toMatchObject({ winner: "O2", o3ParityPassed: false, o3TotalMs: null, speedupPercent: null });
+
+    expect(
+      decideOptimizationWinner(baseO2, {
+        label: "O3",
+        wasmBytes: 680000,
+        parityPassed: false,
         totalWarmMs: 350,
       }).winner,
     ).toBe("O2");

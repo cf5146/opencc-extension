@@ -36,7 +36,7 @@ function errorMessage(error: unknown): string {
   return error.toString();
 }
 
-function isNoReceiverError(error: unknown): boolean {
+export function isNoReceiverError(error: unknown): boolean {
   return /receiving end does not exist|could not establish connection|message port closed before a response was received/i.test(
     errorMessage(error),
   );

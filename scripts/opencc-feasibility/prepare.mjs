@@ -84,6 +84,17 @@ const adapter = await Promise.all(
     return { path: `adapter/${p}`, sha256: hash(b) };
   }),
 );
+function detectHostCompiler() {
+  if (process.env.OPENCC_HOST_COMPILER) return process.env.OPENCC_HOST_COMPILER;
+  try {
+    const version = execFileSync("g++", ["--version"], { encoding: "utf8" }).split(/\r?\n/)[0]?.trim(); // NOSONAR S4036: trusted build tool.
+    if (version) return `${version} (${process.platform} ${process.arch})`;
+  } catch {
+    /* Fall back when host g++ is unavailable. */
+  }
+  return `${process.platform} ${process.arch}`;
+}
+
 const initialMemoryBytes = Number(process.env.OPENCC_INITIAL_MEMORY || 16777216);
 const optLevel = process.env.OPENCC_OPT_LEVEL || "-O2";
 const manifest = {
@@ -96,7 +107,7 @@ const manifest = {
     python: "3.13.9",
     cmake: "3.31.10",
     ninja: "1.13.0",
-    hostCompiler: "GCC 14 (Debian 13.6 x86_64)",
+    hostCompiler: detectHostCompiler(),
   },
   policy: {
     includeTofuRiskDictionaries: true,

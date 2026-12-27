@@ -9,6 +9,8 @@ export const MAX_ORIGINAL_SNAPSHOT_CHARS = 262144;
 
 interface Snapshot extends TextSnapshot {
   source: string;
+  partial: boolean;
+  fromSelection: boolean;
 }
 
 interface OriginalRecord {
@@ -112,15 +114,16 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
       pending: Array<{ s: Snapshot; output: string }> = [];
     const unchanged = (s: Snapshot) => eligible(s.node) && s.node.parentNode === s.parent && s.node.data === s.value;
 
-    const recordOriginal = (s: Snapshot, next: string, partial: boolean) => {
-      const base = partial
-        ? originals.get(s.node)?.lastValue === s.value
-          ? originals.get(s.node)!.original
-          : s.value
-        : s.source;
+    const baseOriginal = (s: Snapshot) => {
+      const rec = originals.get(s.node);
+      return rec && rec.lastValue === s.value ? rec.original : s.source;
+    };
+
+    const recordOriginal = (s: Snapshot, next: string, wrote: boolean) => {
+      const base = baseOriginal(s);
       if (base.length <= MAX_ORIGINAL_SNAPSHOT_CHARS) {
-        originals.set(s.node, { original: base, lastValue: next, key, partial });
-      } else {
+        originals.set(s.node, { original: base, lastValue: next, key, partial: s.partial || s.fromSelection });
+      } else if (wrote) {
         originals.delete(s.node);
         hasUncapturedWrite = true;
       }
@@ -128,14 +131,13 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
 
     const commit = (s: Snapshot, output: string) => {
       if (!unchanged(s)) return;
-      const partial = s.start > 0 || s.end < s.value.length;
-      const next = partial ? s.value.slice(0, s.start) + output + s.value.slice(s.end) : output;
+      const next = s.partial ? s.value.slice(0, s.start) + output + s.value.slice(s.end) : output;
       if (next !== s.value) {
         s.node.data = next;
         appliedConfig = key;
         count++;
-        recordOriginal(s, next, partial);
-      } else if (!partial) {
+        recordOriginal(s, next, true);
+      } else if (!s.fromSelection) {
         recordOriginal(s, next, false);
       }
     };
@@ -173,12 +175,16 @@ export function createDocumentConverter(convertBatch: ConvertBatch) {
       start: 0,
       end: source.length,
       parent: node.parentNode,
+      partial: false,
+      fromSelection: false,
     };
   };
 
   const selectionSnapshot = (item: TextSnapshot): Snapshot => ({
     ...item,
     source: item.value,
+    partial: item.start > 0 || item.end < item.value.length,
+    fromSelection: true,
   });
 
   const nodes = (root: Node) => {
