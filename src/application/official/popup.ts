@@ -1,11 +1,22 @@
 import { browser } from "wxt/browser";
-import { PRESETS, isOptions, normalizeHostname, type OfficialSettings, type ConversionOptions } from "./settings.js";
+import {
+  PRESETS,
+  isOptions,
+  isPreset,
+  supportsJieba,
+  normalizeHostname,
+  type OfficialSettings,
+  type ConversionOptions,
+  type Preset,
+} from "./settings.js";
 import { loadSettings, mutateSettings, subscribeSettings } from "./store.js";
 import { convertTexts } from "./engine.js";
+
 export async function startPopup() {
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const preset = get<HTMLSelectElement>("preset"),
     mode = get<HTMLSelectElement>("mode"),
+    modeHint = document.getElementById("mode-hint"),
     input = get<HTMLTextAreaElement>("textbox"),
     result = get<HTMLTextAreaElement>("result"),
     status = get<HTMLOutputElement>("status"),
@@ -13,6 +24,7 @@ export async function startPopup() {
     page = get<HTMLButtonElement>("convert"),
     copy = get<HTMLButtonElement>("copy");
   let host: string | undefined,
+    ready = false,
     revision = 0,
     disposed = false,
     timer: ReturnType<typeof setTimeout> | undefined,
@@ -24,7 +36,17 @@ export async function startPopup() {
   const say = (s: string) => {
     if (!disposed) status.textContent = s;
   };
-  const options = (): ConversionOptions => ({ preset: preset.value, mode: mode.value }) as ConversionOptions;
+  const syncModeControl = (selectedPreset: string) => {
+    const jiebaSupported = isPreset(selectedPreset) && supportsJieba(selectedPreset);
+    if (!jiebaSupported) mode.value = "mmseg";
+    mode.disabled = !ready || !jiebaSupported;
+    if (modeHint) modeHint.hidden = jiebaSupported;
+  };
+  const options = (): ConversionOptions => {
+    const selectedPreset = preset.value as Preset;
+    const effectiveMode = supportsJieba(selectedPreset) ? (mode.value as ConversionOptions["mode"]) : "mmseg";
+    return { preset: selectedPreset, mode: effectiveMode };
+  };
   for (const [value, label] of Object.entries(PRESETS)) {
     const option = document.createElement("option");
     option.value = value;
@@ -66,11 +88,12 @@ export async function startPopup() {
   const render = (s: OfficialSettings) => {
     const selected = host && Object.hasOwn(s.sites, host) ? s.sites[host]! : s;
     preset.value = selected.preset;
-    mode.value = selected.mode;
+    mode.value = supportsJieba(selected.preset) ? selected.mode : "mmseg";
+    syncModeControl(selected.preset);
     site.checked = !!host && Object.hasOwn(s.sites, host);
-    get("migration").hidden = !s.migrationNotice;
   };
   const save = () => {
+    syncModeControl(preset.value);
     const selected = options();
     if (!isOptions(selected)) return;
     const write = ++writeRevision,
@@ -113,9 +136,9 @@ export async function startPopup() {
     ]);
     host = normalizeHostname(tabs[0]?.url ?? "");
     get("hostname").textContent = host ?? "目前頁面無法自動轉換";
-    render(settings);
+    ready = true;
     preset.disabled = false;
-    mode.disabled = false;
+    render(settings);
     site.disabled = !host;
     page.disabled = !host;
     say("就緒");
@@ -159,7 +182,7 @@ export async function startPopup() {
       () => {
         site.disabled = false;
         if (write === writeRevision && !disposed) void preview();
-        say(enabled ? "此網站已啟用自動轉換；設定改變後請重載已轉換頁面。" : "此網站已停用自動轉換。");
+        say(enabled ? "此網站已啟用自動轉換；設定改變後將以原文重新轉換。" : "此網站已停用自動轉換。");
       },
       () => {
         if (disposed) return;
@@ -206,14 +229,6 @@ export async function startPopup() {
     result.value = "";
     copy.disabled = true;
     say("文字已清除");
-  });
-  get("dismiss").addEventListener("click", () => {
-    void mutateSettings("dismiss").then(
-      (settings) => {
-        if (!disposed) get("migration").hidden = !settings.migrationNotice;
-      },
-      () => say("無法儲存提示狀態。"),
-    );
   });
   get("show-settings").addEventListener("click", () => void browser.runtime.openOptionsPage());
   const recoverSaving = (valid: () => boolean) => {

@@ -6,19 +6,79 @@ import prettier from "eslint-config-prettier";
 
 export default [
   {
-    ignores: ["build/**", "node_modules/**", "*.zip"],
+    ignores: [
+      "build/**",
+      "node_modules/**",
+      "*.zip",
+      ".output/**",
+      ".wxt/**",
+      "public/opencc/engine/opencc.mjs",
+      "scripts/opencc-feasibility/node_modules/**",
+      "scripts/opencc-feasibility/dist/**",
+    ],
   },
 
   // Base recommended rules for JavaScript.
   js.configs.recommended,
 
-  // Node-oriented files (build and scripts).
+  // Node-oriented ESM files (build, tooling, and scripts).
   {
-    files: ["**/*.{js,mjs,cjs}"],
+    files: ["**/*.{js,mjs}"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
       globals: {
+        ...globals.node,
+      },
+    },
+  },
+
+  // Node-oriented CommonJS scripts.
+  {
+    files: ["scripts/**/*.cjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "commonjs",
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+
+  // Handwritten browser/offscreen OpenCC host & probe modules.
+  {
+    files: ["public/opencc/host.mjs", "public/opencc/offscreen.mjs", "scripts/opencc-feasibility/probe/probe.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        ...globals.browser,
+        ...globals.webextensions,
+      },
+    },
+  },
+
+  // Handwritten Web Worker modules.
+  {
+    files: ["public/opencc/worker.mjs", "scripts/opencc-feasibility/probe/worker.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        ...globals.worker,
+      },
+    },
+  },
+
+  // Dual-runtime OpenCC engine bootstrap (supports browser Worker and Node).
+  {
+    files: ["public/opencc/engine/runtime.mjs", "scripts/opencc-feasibility/adapter/runtime.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        ...globals.browser,
+        ...globals.worker,
         ...globals.node,
       },
     },

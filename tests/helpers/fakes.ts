@@ -1,31 +1,23 @@
-import { vi } from 'vitest';
-import { DEFAULT_SETTINGS, mergeSettings } from '../../src/application/settings/settings.js';
-import type { Settings, SettingsPatch } from '../../src/application/settings/settings.js';
-import type { SettingsStore } from '../../src/application/settings/settings-store.js';
 import type {
-  ActionPort,
   ContextMenuClickInfo,
   ExtensionPlatform,
-  RuntimeMessageListener,
   RuntimePort,
   ScriptingPort,
   StoragePort,
   TabsPort,
-} from '../../src/platform/types.js';
-import type { RuntimeMessage } from '../../src/runtime/messages.js';
+} from "../../src/platform/types.js";
 
 export type FakePlatformOverrides = {
   storage?: Partial<StoragePort>;
   runtime?: Partial<RuntimePort>;
   tabs?: Partial<TabsPort>;
   scripting?: Partial<ScriptingPort>;
-  contextMenus?: Partial<ExtensionPlatform['contextMenus']>;
-  action?: Partial<ActionPort>;
-  getManifest?: ExtensionPlatform['getManifest'];
+  contextMenus?: Partial<ExtensionPlatform["contextMenus"]>;
+  getManifest?: ExtensionPlatform["getManifest"];
 };
 
 export function createFakePlatform(overrides: FakePlatformOverrides = {}): ExtensionPlatform {
-  const noOpResponse = { kind: 'no-op' as const, count: 0 as const, time: 0 };
+  const noOpResponse = { kind: "no-op" as const, count: 0 as const, time: 0 };
   return {
     storage: {
       get: async (defaults) => defaults,
@@ -44,6 +36,7 @@ export function createFakePlatform(overrides: FakePlatformOverrides = {}): Exten
       ...overrides.tabs,
     } as TabsPort,
     scripting: {
+      listHttpFrameIds: async () => [0],
       injectContentScript: async () => {},
       ...overrides.scripting,
     } as ScriptingPort,
@@ -51,54 +44,8 @@ export function createFakePlatform(overrides: FakePlatformOverrides = {}): Exten
       ensureSelectionMenu: async () => {},
       subscribe: () => () => {},
       ...overrides.contextMenus,
-    },
-    action: {
-      setBadgeText: async () => {},
-      setBadgeBackgroundColor: async () => {},
-      ...overrides.action,
-    },
+    } as ExtensionPlatform["contextMenus"],
     getManifest: overrides.getManifest ?? (() => ({})),
-  };
-}
-
-export interface FakeSettingsStore extends SettingsStore {
-  emit(next: Partial<Settings>): Promise<void>;
-}
-
-export function createFakeSettingsStore(initial: Partial<Settings> = {}): FakeSettingsStore {
-  let current = mergeSettings(DEFAULT_SETTINGS, initial);
-  const listeners = new Set<(settings: Settings) => void>();
-  return {
-    load: async () => current,
-    set: async (patch: SettingsPatch) => {
-      current = mergeSettings(current, patch);
-      for (const listener of listeners) listener(current);
-      return current;
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    emit: async (next) => {
-      current = mergeSettings(current, next);
-      for (const listener of listeners) listener(current);
-    },
-  };
-}
-
-export function createRuntimeListenerCapture() {
-  let listener: RuntimeMessageListener | undefined;
-  return {
-    subscribe: (candidate: RuntimeMessageListener) => {
-      listener = candidate;
-      return () => {
-        listener = undefined;
-      };
-    },
-    invoke: (message: RuntimeMessage, sender = {}) => {
-      if (!listener) throw new Error('runtime listener is not registered');
-      return listener(message, sender);
-    },
   };
 }
 
@@ -112,16 +59,5 @@ export function createContextMenuDispatcher() {
       };
     },
     emit: (info: ContextMenuClickInfo) => listener?.(info),
-  };
-}
-
-export function createRecordingConversionOperations() {
-  return {
-    convertTextNode: vi.fn().mockReturnValue(true),
-    convertDocument: vi.fn().mockReturnValue(1),
-    convertTitle: vi.fn(),
-    convertSelection: vi.fn().mockReturnValue(false),
-    hasConverted: vi.fn().mockReturnValue(false),
-    resetCaches: vi.fn(),
   };
 }

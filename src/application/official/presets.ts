@@ -1,0 +1,32 @@
+export const ALL_PRESETS = {
+  s2t: "簡體 → 繁體",
+  s2tw: "簡體 → 臺灣正體",
+  s2twp: "簡體 → 臺灣詞彙",
+  s2hk: "簡體 → 香港繁體",
+  tw2sp: "臺灣正體 → 簡體詞彙",
+  t2s: "繁體 → 簡體",
+  tw2s: "臺灣正體 → 簡體",
+  hk2s: "香港繁體 → 簡體",
+  hk2sp: "香港繁體 → 簡體詞彙",
+  t2tw: "繁體 → 臺灣正體",
+  t2hk: "繁體 → 香港繁體",
+} as const;
+
+export type Preset = keyof typeof ALL_PRESETS;
+export type Mode = "jieba" | "mmseg";
+
+// Verified against upstream BYVoid/OpenCC ver.1.4.2 (plugins/jieba/data/config).
+export const JIEBA_PRESETS: ReadonlySet<Preset> = new Set<Preset>(["s2t", "s2tw", "s2twp", "s2hk", "tw2sp", "hk2sp"]);
+
+export const BUNDLED_PRESETS: readonly Preset[] = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"];
+
+export const PRESETS = Object.fromEntries(BUNDLED_PRESETS.map((preset) => [preset, ALL_PRESETS[preset]])) as Record<
+  Preset,
+  string
+>;
+
+export const supportsJieba = (preset: Preset): boolean => JIEBA_PRESETS.has(preset);
+
+export const isPreset = (value: string): value is Preset => Object.hasOwn(ALL_PRESETS, value);
+
+export const isBundledPreset = (value: string): value is Preset => isPreset(value) && BUNDLED_PRESETS.includes(value);

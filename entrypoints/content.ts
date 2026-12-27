@@ -59,7 +59,7 @@ export default defineContentScript({
     };
     browser.runtime.onMessage.addListener(listener);
     const unsubscribe = subscribeSettings(() => {
-      controller.update({ version: 2, preset: "s2twp", mode: "jieba", sites: {}, migrationNotice: false });
+      controller.update({ version: 3, preset: "s2twp", mode: "jieba", sites: {} });
       void refresh();
     });
     void refresh();

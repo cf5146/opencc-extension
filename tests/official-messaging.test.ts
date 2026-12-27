@@ -22,8 +22,14 @@ vi.mock("wxt/browser", () => ({
   },
 }));
 vi.mock("wxt/utils/define-content-script", () => ({ defineContentScript: (options: unknown) => options }));
-vi.mock("../src/platform/browser-platform.js", () => ({ createBrowserPlatform: () => fake.platform }));
-vi.mock("../src/application/runtime/background-runtime.js", () => ({ convertActiveTab: fake.convertActiveTab }));
+vi.mock("../src/platform/browser-platform.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/platform/browser-platform.js")>();
+  return {
+    ...actual,
+    createBrowserPlatform: () => fake.platform,
+  };
+});
+vi.mock("../src/application/official/tab-conversion.js", () => ({ convertActiveTab: fake.convertActiveTab }));
 vi.mock("../src/application/official/engine.js", () => ({
   runEngine: fake.runEngine,
   convertTexts: fake.convertTexts,
@@ -39,11 +45,10 @@ beforeEach(() => {
   document.head.innerHTML = "";
   document.body.innerHTML = "<p>汉字</p>";
   fake.loadSettings.mockImplementation(async () => ({
-    version: 2,
+    version: 3,
     preset: "s2twp",
     mode: "jieba",
     sites: {},
-    migrationNotice: false,
   }));
   fake.runEngine.mockResolvedValue(["漢字"]);
   fake.convertTexts.mockResolvedValue(["漢字"]);
@@ -52,7 +57,10 @@ beforeEach(() => {
 });
 it.each([
   [{ type: "official-convert", config: "s2twp_jieba", texts: ["汉字"] }, { texts: ["漢字"] }],
-  [{ type: "official-settings", action: "dismiss" }, { settings: expect.objectContaining({ migrationNotice: false }) }],
+  [
+    { type: "official-settings", action: "defaults", options: { preset: "s2hk", mode: "mmseg" } },
+    { settings: { version: 3, preset: "s2hk", mode: "mmseg", sites: {} } },
+  ],
   [{ type: "convert-active-tab" }, { kind: "success", count: 1 }],
 ])("background keeps a callback-only channel open for %j", async (message, expected) => {
   startOfficialBackground();
@@ -81,6 +89,15 @@ it("background leaves offscreen and unrelated messages unanswered", () => {
   expect(listener({ target: "opencc-offscreen" }, {}, respond)).toBe(false);
   expect(listener({ type: "unrelated" }, {}, respond)).toBe(false);
   expect(respond).not.toHaveBeenCalled();
+});
+it("background rejects obsolete dismiss settings actions", async () => {
+  startOfficialBackground();
+  const listener = fake.addListener.mock.calls[0]![0],
+    respond = vi.fn();
+  expect(
+    listener({ type: "official-settings", action: "dismiss" }, { url: "chrome-extension://test/popup.html" }, respond),
+  ).toBe(true);
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith({ error: "未知的設定要求。" }));
 });
 it("content returns page results through a callback-only channel and ignores unrelated messages", async () => {
   let cleanup = () => {};
