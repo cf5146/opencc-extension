@@ -49,6 +49,7 @@ jobs:
           npm --ignore-scripts run "build:$TARGET"
           node scripts/verify-build-output.mjs "$TARGET"
       - name: Install Playwright ephemerally in runner temp
+        if: matrix.browser == 'chromium'
         env:
           PW_BROWSER: ${{ matrix.browser }}
         run: |
@@ -56,6 +57,17 @@ jobs:
           npm --prefix "$RUNNER_TEMP/pw" install --no-save --ignore-scripts playwright@1.66.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps "$PW_BROWSER"
           echo "PLAYWRIGHT_PATH=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Verify pre-installed Firefox and GeckoDriver
+        if: matrix.browser == 'firefox'
+        run: |
+          firefox --version
+          if [ -n "${GECKOWEBDRIVER:-}" ] && [ -x "${GECKOWEBDRIVER}" ] && [ ! -d "${GECKOWEBDRIVER}" ]; then
+            "${GECKOWEBDRIVER}" --version
+          elif [ -n "${GECKOWEBDRIVER:-}" ] && [ -x "${GECKOWEBDRIVER}/geckodriver" ]; then
+            "${GECKOWEBDRIVER}/geckodriver" --version
+          else
+            geckodriver --version
+          fi
       - name: Run live browser smoke checks
         env:
           PW_BROWSER: ${{ matrix.browser }}

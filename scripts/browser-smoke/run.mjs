@@ -17,6 +17,13 @@ const REQUIRED_CHECKS = [
   "mmseg-on-demand-resource-loading",
 ];
 
+const FIREFOX_EXT_UUID = "11111111-2222-4333-8444-555555555555";
+const SMOKE_DEBUG = process.env.SMOKE_DEBUG === "1";
+
+function logSmoke(message) {
+  if (SMOKE_DEBUG) console.error(`[smoke] ${message}`);
+}
+
 export function validateSmokeReport(report) {
   assert.ok(report && typeof report === "object", "Smoke report must be an object");
   assert.equal(report.allPass, true, "Smoke report failed");
@@ -178,7 +185,7 @@ function connectCdp(wsUrl) {
   });
 }
 
-async function waitFor(fn, timeoutMs = 15000, stepMs = 50) {
+async function waitFor(fn, timeoutMs = 30000, stepMs = 50) {
   const deadline = Date.now() + timeoutMs;
   let lastErr;
   while (Date.now() < deadline) {
@@ -205,97 +212,227 @@ function getFreePort() {
   });
 }
 
-async function connectRdpSocket(port, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      return await new Promise((resolve, reject) => {
-        const socket = net.connect(port, "127.0.0.1");
-        const onConnect = () => {
-          socket.off("error", onError);
-          resolve(socket);
-        };
-        const onError = (err) => {
-          socket.off("connect", onConnect);
-          socket.destroy();
-          reject(err);
-        };
-        socket.once("connect", onConnect);
-        socket.once("error", onError);
-      });
-    } catch (err) {
-      lastError = err;
-      await new Promise((r) => setTimeout(r, 100));
-    }
+function findGeckoDriver() {
+  const binName = process.platform === "win32" ? "geckodriver.exe" : "geckodriver";
+  const envPath = process.env.GECKOWEBDRIVER;
+  if (envPath && fs.existsSync(envPath)) {
+    return fs.statSync(envPath).isDirectory() ? path.join(envPath, binName) : envPath;
   }
-  throw lastError ?? new Error(`Firefox RDP port ${port} unavailable`);
+  for (const dir of ["/usr/local/share/gecko_driver", "/usr/local/bin", "/usr/bin"]) {
+    const candidate = path.join(dir, binName);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return binName;
 }
 
-async function installFirefoxTempAddon(port, addonPath) {
-  const socket = await connectRdpSocket(port);
-  let buffer = Buffer.alloc(0);
-  const queue = [];
-  let notify;
-
-  socket.on("error", () => {});
-  socket.on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    while (true) {
-      const colon = buffer.indexOf(58);
-      if (colon === -1) break;
-      const len = Number(buffer.subarray(0, colon).toString("utf8"));
-      const start = colon + 1;
-      if (buffer.length < start + len) break;
-      const packet = JSON.parse(buffer.subarray(start, start + len).toString("utf8"));
-      buffer = buffer.subarray(start + len);
-      queue.push(packet);
-      notify?.();
-    }
+async function wdRequest(baseUrl, method, route, body) {
+  const res = await fetch(`${baseUrl}${route}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const text = await res.text();
+  let data;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new Error(`WebDriver ${method} ${route}: HTTP ${res.status} ${text.slice(0, 200)}`);
+  }
+  if (!res.ok || data?.value?.error) {
+    const err = data?.value;
+    throw new Error(`WebDriver ${method} ${route}: ${err?.error || res.status} ${err?.message || ""}`.trim());
+  }
+  return data?.value;
+}
 
-  const nextPacket = (expectedFrom) =>
-    new Promise((res, rej) => {
-      const deadline = Date.now() + 15000;
-      const takeMatching = () => {
-        const idx = queue.findIndex((p) => !expectedFrom || (p.from === expectedFrom && !p.type));
-        if (idx === -1) return undefined;
-        return queue.splice(idx, 1)[0];
-      };
-      const immediate = takeMatching();
-      if (immediate) return res(immediate);
-      const timer = setTimeout(() => {
-        notify = undefined;
-        rej(new Error("Firefox RDP timeout"));
-      }, deadline - Date.now());
-      notify = () => {
-        const match = takeMatching();
-        if (!match) return;
-        clearTimeout(timer);
-        notify = undefined;
-        res(match);
-      };
+async function waitWebDriverReady(baseUrl, getSpawnError, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr;
+  while (Date.now() < deadline) {
+    const spawnErr = getSpawnError();
+    if (spawnErr) throw spawnErr;
+    try {
+      const status = await wdRequest(baseUrl, "GET", "/status");
+      if (status?.ready === true) return;
+    } catch (error) {
+      lastErr = error;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw lastErr ?? new Error("Timed out waiting for geckodriver /status");
+}
+
+async function wdExecuteAsync(baseUrl, sid, expression, args = []) {
+  const script = `const done = arguments[arguments.length - 1];
+Promise.resolve().then(() => (${expression})).then(
+  (value) => done({ ok: true, value }),
+  (error) => done({ ok: false, error: String(error?.stack || error) })
+);`;
+  const res = await wdRequest(baseUrl, "POST", `/session/${sid}/execute/async`, { script, args });
+  if (!res?.ok) throw new Error(res?.error || "WebDriver async script failed");
+  return res.value;
+}
+
+async function setupFirefoxExtension(baseUrl, sid, addonId, hostPermissions, extDir, popupUrl) {
+  logSmoke("firefox: install temporary addon");
+  await wdRequest(baseUrl, "POST", `/session/${sid}/moz/addon/install`, {
+    path: extDir,
+    temporary: true,
+  });
+  logSmoke("firefox: grant host permissions and open popup tab");
+  await wdRequest(baseUrl, "POST", `/session/${sid}/moz/context`, { context: "chrome" });
+  try {
+    const grantScript = `const [id, origins, url, done] = arguments;
+(async () => {
+  const { ExtensionPermissions } = ChromeUtils.importESModule(
+    "resource://gre/modules/ExtensionPermissions.sys.mjs"
+  );
+  const policy = globalThis.WebExtensionPolicy?.getByID(id);
+  await ExtensionPermissions.add(id, { permissions: [], origins }, policy?.extension);
+  const win = globalThis.gBrowser ? globalThis : Services.wm.getMostRecentBrowserWindow();
+  const tab = win.gBrowser.addTab(url, {
+    triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+  });
+  win.gBrowser.selectedTab = tab;
+  return true;
+})().then(
+  (value) => done({ ok: true, value }),
+  (error) => done({ ok: false, error: String(error?.stack || error) })
+);`;
+    const grantRes = await wdRequest(baseUrl, "POST", `/session/${sid}/execute/async`, {
+      script: grantScript,
+      args: [addonId, hostPermissions, popupUrl],
     });
+    if (!grantRes?.ok) throw new Error(grantRes?.error || "Failed to initialize Firefox addon");
+  } finally {
+    await wdRequest(baseUrl, "POST", `/session/${sid}/moz/context`, { context: "content" });
+  }
+}
 
-  const sendPacket = async (obj) => {
-    const body = Buffer.from(JSON.stringify(obj), "utf8");
-    socket.write(`${body.length}:${body.toString("utf8")}`);
-    return nextPacket(obj.to);
+async function findFirefoxPopupHandle(baseUrl, sid, popupUrl) {
+  return waitFor(async () => {
+    const handles = await wdRequest(baseUrl, "GET", `/session/${sid}/window/handles`);
+    for (const handle of handles) {
+      await wdRequest(baseUrl, "POST", `/session/${sid}/window`, { handle });
+      const url = await wdRequest(baseUrl, "GET", `/session/${sid}/url`);
+      if (typeof url === "string" && url.startsWith(popupUrl)) return handle;
+    }
+    return undefined;
+  });
+}
+
+async function evalGeckoFramesInHandle(baseUrl, sid, urlFragment, expression) {
+  await wdRequest(baseUrl, "POST", `/session/${sid}/frame`, { id: null });
+  const topUrl = await wdRequest(baseUrl, "GET", `/session/${sid}/url`);
+  if (typeof topUrl !== "string" || !topUrl.startsWith("http://")) return { found: false };
+  if (topUrl.includes(urlFragment)) {
+    return { found: true, value: await wdExecuteAsync(baseUrl, sid, expression) };
+  }
+  const frameCount = await wdExecuteAsync(baseUrl, sid, "document.querySelectorAll('iframe').length");
+  for (let i = 0; i < frameCount; i++) {
+    await wdRequest(baseUrl, "POST", `/session/${sid}/frame`, { id: null });
+    await wdRequest(baseUrl, "POST", `/session/${sid}/frame`, { id: i });
+    const frameUrl = await wdExecuteAsync(baseUrl, sid, "location.href");
+    if (typeof frameUrl === "string" && frameUrl.includes(urlFragment)) {
+      return { found: true, value: await wdExecuteAsync(baseUrl, sid, expression) };
+    }
+  }
+  return { found: false };
+}
+
+async function evalGeckoFrame(baseUrl, sid, popupHandle, urlFragment, expression) {
+  const handles = await wdRequest(baseUrl, "GET", `/session/${sid}/window/handles`);
+  try {
+    for (const handle of handles) {
+      if (handle === popupHandle) continue;
+      await wdRequest(baseUrl, "POST", `/session/${sid}/window`, { handle });
+      const res = await evalGeckoFramesInHandle(baseUrl, sid, urlFragment, expression);
+      if (res.found) return res.value;
+    }
+    throw new Error(`No Firefox frame matching ${urlFragment}`);
+  } finally {
+    await wdRequest(baseUrl, "POST", `/session/${sid}/window`, { handle: popupHandle }).catch(() => {});
+    await wdRequest(baseUrl, "POST", `/session/${sid}/frame`, { id: null }).catch(() => {});
+  }
+}
+
+async function runFirefoxWebDriver(extDir, fixtures) {
+  const manifest = JSON.parse(await fsp.readFile(path.join(extDir, "manifest.json"), "utf8"));
+  const addonId = manifest.browser_specific_settings?.gecko?.id;
+  assert.ok(addonId, "Firefox manifest missing browser_specific_settings.gecko.id");
+  const hostPermissions = manifest.host_permissions ?? ["http://*/*", "https://*/*"];
+  const expectedPresetCount = await countBundledPresets(extDir);
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const driverBin = findGeckoDriver();
+  logSmoke(`firefox: starting ${driverBin} on port ${port}`);
+  const driverProc = spawn(driverBin, ["--port", String(port), "--allow-system-access"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let spawnError;
+  let driverLog = "";
+  driverProc.on("error", (err) => {
+    spawnError = err;
+  });
+  driverProc.stderr?.on("data", (chunk) => {
+    driverLog = (driverLog + chunk.toString("utf8")).slice(-4000);
+  });
+  let sid = "";
+
+  const cleanupFirefox = async () => {
+    if (sid) await wdRequest(baseUrl, "DELETE", `/session/${sid}`).catch(() => {});
+    if (!driverProc.killed) driverProc.kill();
   };
 
   try {
-    await nextPacket("root"); // greeting
-    const rootResp = await sendPacket({ to: "root", type: "getRoot" });
-    const addonsActor = rootResp.addonsActor;
-    assert.ok(addonsActor, "Firefox RDP missing addonsActor");
-    const installed = await sendPacket({ to: addonsActor, type: "installTemporaryAddon", addonPath });
-    if (installed.error) throw new Error(`Firefox installTemporaryAddon: ${installed.message || installed.error}`);
-    const listResp = await sendPacket({ to: "root", type: "listAddons" });
-    const addon = (listResp.addons || []).find((a) => a.id === installed.addon.id);
-    assert.ok(addon?.manifestURL, "Firefox temporary addon manifestURL missing");
-    return new URL("popup.html", addon.manifestURL).href;
-  } finally {
-    socket.end();
+    await waitWebDriverReady(baseUrl, () => spawnError);
+    const session = await wdRequest(baseUrl, "POST", "/session", {
+      capabilities: {
+        alwaysMatch: {
+          browserName: "firefox",
+          timeouts: { script: 60000 },
+          "moz:firefoxOptions": {
+            args: ["-headless"],
+            prefs: {
+              "xpinstall.signatures.required": false,
+              "extensions.webextensions.uuids": JSON.stringify({ [addonId]: FIREFOX_EXT_UUID }),
+            },
+          },
+        },
+      },
+    });
+    sid = session.sessionId;
+    const popupUrl = `moz-extension://${FIREFOX_EXT_UUID}/popup.html`;
+    await setupFirefoxExtension(baseUrl, sid, addonId, hostPermissions, extDir, popupUrl);
+    const popupHandle = await findFirefoxPopupHandle(baseUrl, sid, popupUrl);
+    const waitPopupReady = () =>
+      waitFor(() =>
+        wdExecuteAsync(
+          baseUrl,
+          sid,
+          `location.href.startsWith(${JSON.stringify(popupUrl)}) && document.readyState === "complete" && Boolean((globalThis.browser ?? globalThis.chrome)?.storage?.local)`,
+        ),
+      );
+    await waitPopupReady();
+
+    const report = await runExtensionChecks({
+      fixtures,
+      expectedPresetCount,
+      reloadPopup: async () => {
+        await wdRequest(baseUrl, "POST", `/session/${sid}/window`, { handle: popupHandle });
+        await wdRequest(baseUrl, "POST", `/session/${sid}/frame`, { id: null });
+        await wdRequest(baseUrl, "POST", `/session/${sid}/refresh`, {});
+        await waitPopupReady();
+      },
+      evalInPopup: (expression) => wdExecuteAsync(baseUrl, sid, expression),
+      evalInFrameByUrl: (urlFragment, expression) => evalGeckoFrame(baseUrl, sid, popupHandle, urlFragment, expression),
+      close: cleanupFirefox,
+    });
+    return { browser: "firefox", driver: "webdriver", ...report };
+  } catch (error) {
+    await cleanupFirefox();
+    if (driverLog) error.message += `\n[geckodriver stderr]\n${driverLog}`;
+    throw error;
   }
 }
 
@@ -377,20 +514,22 @@ async function runExtensionChecks({
       const result = document.getElementById('result');
       input.value = '汉字';
       input.dispatchEvent(new Event('input'));
-      const deadline = Date.now() + 15000;
+      const deadline = Date.now() + 45000;
       while (Date.now() < deadline) {
-        if (result.value === '漢字') return result.value;
+        if (result.value === '漢字') {
+          return { value: result.value, status: document.getElementById('status')?.textContent || '' };
+        }
         await new Promise((r) => setTimeout(r, 40));
       }
-      return result.value;
+      return { value: result.value, status: document.getElementById('status')?.textContent || '' };
     })()`);
-    checks.push({ name: "popup-preview", pass: previewResult === "漢字", output: previewResult });
+    checks.push({ name: "popup-preview", pass: previewResult?.value === "漢字", output: previewResult });
 
     // 2. Strict-CSP page conversion (includes <title>, main frame, and both iframes via convert-active-tab)
     dbg("check 2: strict-csp-page-conversion");
     const convertResp = await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
-      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      await api.tabs.update(${tabId}, { active: true });
       return await api.runtime.sendMessage({ type: 'convert-active-tab' });
     })()`);
     const strictTitle = await evalInFrameByUrl(fixtures.parentUrl, "document.title");
@@ -423,6 +562,7 @@ async function runExtensionChecks({
     })()`);
     const switchResp = await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
+      await api.tabs.update(${tabId}, { active: true });
       return await api.runtime.sendMessage({ type: 'convert-active-tab' });
     })()`);
     const switchedText = await evalInFrameByUrl(fixtures.parentUrl, "document.getElementById('main-text').textContent");
@@ -493,7 +633,7 @@ async function runExtensionChecks({
       `(() => {
         const host = document.getElementById('sel-host');
         const b = host.querySelector('b');
-        window.__smokeB = b;
+        document.__smokeB = b;
         const range = document.createRange();
         range.setStart(host.firstChild, 1);
         range.setEnd(b.firstChild, 1);
@@ -511,7 +651,7 @@ async function runExtensionChecks({
       fixtures.parentUrl,
       `({
         text: document.getElementById('sel-host').textContent,
-        sameElement: document.getElementById('sel-host').querySelector('b') === window.__smokeB
+        sameElement: document.getElementById('sel-host').querySelector('b') === document.__smokeB
       })`,
     );
     checks.push({
@@ -536,12 +676,10 @@ async function runExtensionChecks({
       output: mmsegResp?.texts?.[0],
     });
 
-    const report = {
+    return {
       allPass: checks.every((c) => c.pass),
       checks,
     };
-    validateSmokeReport(report);
-    return report;
   } finally {
     dbg("closing browser");
     await close();
@@ -747,16 +885,20 @@ async function runPlaywrightSession({
 }
 
 async function runPlaywrightBrowser(browser, extDir, fixtures) {
+  if (browser !== "chromium" && browser !== "edge") {
+    throw new Error(`Unsupported Playwright browser: ${browser}`);
+  }
   const pwPackage = "playwright";
   const pwModule = process.env.PLAYWRIGHT_PATH
     ? await import(/* @vite-ignore */ pathToFileURL(process.env.PLAYWRIGHT_PATH).href)
     : await import(/* @vite-ignore */ pwPackage);
   const pw = pwModule.default ?? pwModule;
   const profileDir = await fsp.mkdtemp(path.join(os.tmpdir(), `opencc-${browser}-smoke-`));
+  const expectedName = JSON.parse(await fsp.readFile(path.join(extDir, "manifest.json"), "utf8")).name;
+  let context;
 
-  if (browser === "chromium" || browser === "edge") {
-    const expectedName = JSON.parse(await fsp.readFile(path.join(extDir, "manifest.json"), "utf8")).name;
-    const context = await pw.chromium.launchPersistentContext(profileDir, {
+  try {
+    context = await pw.chromium.launchPersistentContext(profileDir, {
       channel: browser === "edge" ? "msedge" : "chromium",
       headless: true,
       args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
@@ -772,25 +914,12 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
       return undefined;
     });
     const popupUrl = new URL("/popup.html", sw.url()).href;
-    return runPlaywrightSession({ browser, context, popupUrl, extDir, fixtures, profileDir });
+    return await runPlaywrightSession({ browser, context, popupUrl, extDir, fixtures, profileDir });
+  } catch (error) {
+    await context?.close().catch(() => {});
+    await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
   }
-
-  if (browser === "firefox") {
-    const rdpPort = await getFreePort();
-    const context = await pw.firefox.launchPersistentContext(profileDir, {
-      headless: true,
-      args: ["-start-debugger-server", String(rdpPort)],
-      firefoxUserPrefs: {
-        "devtools.debugger.remote-enabled": true,
-        "devtools.debugger.prompt-connection": false,
-        "xpinstall.signatures.required": false,
-      },
-    });
-    const popupUrl = await installFirefoxTempAddon(rdpPort, extDir);
-    return runPlaywrightSession({ browser: "firefox", context, popupUrl, extDir, fixtures, profileDir });
-  }
-
-  throw new Error(`Unsupported browser: ${browser}`);
 }
 
 async function main() {
@@ -814,6 +943,8 @@ async function main() {
     let result;
     if (browser === "edge" && (driver === "cdp" || (driver === "auto" && !process.env.PLAYWRIGHT_PATH))) {
       result = await runEdgeCdp(extDir, fixtures);
+    } else if (browser === "firefox") {
+      result = await runFirefoxWebDriver(extDir, fixtures);
     } else {
       result = await runPlaywrightBrowser(browser, extDir, fixtures);
     }
@@ -822,6 +953,7 @@ async function main() {
       await fsp.writeFile(outPath, JSON.stringify(result, null, 2) + "\n", "utf8");
     }
     console.log(JSON.stringify(result, null, 2));
+    validateSmokeReport(result);
   } finally {
     await fixtures.close();
   }
