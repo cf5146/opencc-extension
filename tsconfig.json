@@ -12,10 +12,7 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["node", "vitest/globals"],
-    "paths": {
-      "@core/*": ["./src/core/*"]
-    }
+    "types": ["node", "vitest/globals"]
   },
   "include": ["src", "entrypoints", "tests", "wxt.config.ts", "scripts"],
   "exclude": ["dist", "build", "node_modules", ".output", ".wxt"]

@@ -1,4 +1,4 @@
-import type { ContentRequest, ConversionResponse, RuntimeMessage, RuntimeResponse } from '../runtime/messages.js';
+import type { ContentRequest, ConversionResponse, RuntimeMessage, RuntimeResponse } from "../runtime/messages.js";
 
 export interface StorageChange {
   oldValue?: unknown;
@@ -32,18 +32,33 @@ export interface ActiveTab {
   url?: string;
 }
 
+export interface TabsSendOptions {
+  frameId?: number;
+}
+
 export interface TabsPort {
   getActive(): Promise<ActiveTab | undefined>;
-  send<TResponse extends ConversionResponse>(tabId: number, message: ContentRequest): Promise<TResponse>;
+  send<TResponse extends ConversionResponse>(
+    tabId: number,
+    message: ContentRequest,
+    options?: TabsSendOptions,
+  ): Promise<TResponse>;
+}
+
+export interface InjectContentScriptOptions {
+  frameIds?: number[];
+  allFrames?: boolean;
 }
 
 export interface ScriptingPort {
-  injectContentScript(tabId: number): Promise<void>;
+  listHttpFrameIds(tabId: number): Promise<number[]>;
+  injectContentScript(tabId: number, options?: InjectContentScriptOptions): Promise<void>;
 }
 
 export interface ContextMenuClickInfo {
   menuItemId: string | number;
   tabId?: number;
+  frameId?: number;
 }
 
 export interface ContextMenusPort {
@@ -51,17 +66,12 @@ export interface ContextMenusPort {
   subscribe(listener: (info: ContextMenuClickInfo) => void): () => void;
 }
 
-export interface ActionPort {
-  setBadgeText(text: string): Promise<void>;
-  setBadgeBackgroundColor(color: string): Promise<void>;
-}
-
 export interface RuntimeManifest {
   version?: string;
   content_scripts?: Array<{ js?: string[] }>;
 }
 
-export type PlatformErrorCode = 'no-receiver' | 'unsupported-capability' | 'request-failed' | 'permission-denied';
+export type PlatformErrorCode = "no-receiver" | "unsupported-capability" | "request-failed" | "permission-denied";
 
 export class PlatformError extends Error {
   constructor(
@@ -69,7 +79,7 @@ export class PlatformError extends Error {
     message: string,
   ) {
     super(message);
-    this.name = 'PlatformError';
+    this.name = "PlatformError";
   }
 }
 
@@ -79,6 +89,5 @@ export interface ExtensionPlatform {
   tabs: TabsPort;
   scripting: ScriptingPort;
   contextMenus: ContextMenusPort;
-  action: ActionPort;
   getManifest(): RuntimeManifest;
 }

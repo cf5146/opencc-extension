@@ -32,18 +32,6 @@ header {
 header strong {
   font-size: 18px;
 }
-#subtitle {
-  font-size: 11px;
-  opacity: 0.7;
-}
-header > div {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-a {
-  color: light-dark(#194aaf, #a5c7ff);
-}
 main {
   padding: 12px;
   display: grid;
@@ -90,22 +78,6 @@ label {
   font-weight: 600;
   font-size: 12px;
   margin-bottom: 5px;
-}
-.direction-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
-  gap: 6px;
-  align-items: end;
-  margin: 12px 0;
-}
-.direction-row label {
-  margin: 0;
-  min-width: 0;
-}
-.direction-row button {
-  margin-bottom: 0;
-  grid-column: 2;
-  grid-row: 1;
 }
 select,
 textarea,
@@ -185,28 +157,10 @@ output {
 footer button {
   margin-top: 6px;
 }
-.status-error,
-.status-unavailable {
-  color: light-dark(#a01c28, #ffb0b8);
-}
 :focus-visible {
   outline: 3px solid light-dark(#2e68ce, #a5c7ff);
   outline-offset: 2px;
 }
 [hidden] {
   display: none;
-}
-summary {
-  cursor: pointer;
-  font-weight: 650;
-}
-#site-rules {
-  padding-left: 18px;
-  overflow-wrap: anywhere;
-}
-#site-rules li {
-  margin: 8px 0;
-}
-#settings-status {
-  margin-top: 8px;
 }

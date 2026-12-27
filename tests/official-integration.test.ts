@@ -1,26 +1,60 @@
 import { describe, it, expect } from "vitest";
-import { normalizeOfficialSettings, effectiveOptions } from "../src/application/official/settings.js";
+import { normalizeOfficialSettings, effectiveOptions, isOptions } from "../src/application/official/settings.js";
+import { ALL_PRESETS, BUNDLED_PRESETS, JIEBA_PRESETS, supportsJieba } from "../src/application/official/presets.js";
 import { createDocumentConverter } from "../src/application/official/document-converter.js";
 describe("official settings", () => {
-  it("defaults to s2twp Jieba and does not inherit global/regex auto", () => {
+  it("defaults to v3 s2twp Jieba and does not inherit global/regex auto", () => {
     const s = normalizeOfficialSettings({ auto: true, siteRules: { "example.com": "always" }, whitelist: [".*"] });
+    expect(s.version).toBe(3);
     expect(s.preset).toBe("s2twp");
     expect(s.mode).toBe("jieba");
+    expect("migrationNotice" in s).toBe(false);
     expect(effectiveOptions(s, "https://example.com")).toBeUndefined();
   });
-  it("retains exact-host options without applying them to subdomains", () => {
+  it("seamlessly migrates v2 settings to v3 without keeping migrationNotice", () => {
     const s = normalizeOfficialSettings({
       version: 2,
       preset: "s2t",
       mode: "mmseg",
       sites: { "EXAMPLE.com.": { preset: "s2hk", mode: "jieba" } },
+      migrationNotice: true,
+    });
+    expect(s).toEqual({
+      version: 3,
+      preset: "s2t",
+      mode: "mmseg",
+      sites: { "example.com": { preset: "s2hk", mode: "jieba" } },
     });
     expect(effectiveOptions(s, "https://example.com/a")).toEqual({ preset: "s2hk", mode: "jieba" });
     expect(effectiveOptions(s, "https://sub.example.com")).toBeUndefined();
   });
+  it("defines all 11 presets and restricts Jieba to verified upstream OpenCC 1.4.2 configs", () => {
+    expect(Object.keys(ALL_PRESETS)).toEqual([
+      "s2t",
+      "s2tw",
+      "s2twp",
+      "s2hk",
+      "tw2sp",
+      "t2s",
+      "tw2s",
+      "hk2s",
+      "hk2sp",
+      "t2tw",
+      "t2hk",
+    ]);
+    expect(BUNDLED_PRESETS.length).toBeGreaterThanOrEqual(5);
+    expect([...JIEBA_PRESETS].sort()).toEqual(["hk2sp", "s2hk", "s2t", "s2tw", "s2twp", "tw2sp"]);
+    expect(supportsJieba("hk2sp")).toBe(true);
+    expect(supportsJieba("t2s")).toBe(false);
+    expect(supportsJieba("tw2s")).toBe(false);
+    expect(supportsJieba("hk2s")).toBe(false);
+    expect(supportsJieba("t2tw")).toBe(false);
+    expect(supportsJieba("t2hk")).toBe(false);
+    expect(isOptions({ preset: "t2s" as never, mode: "jieba" })).toBe(false);
+  });
   it("drops invalid imported configs and prototype host tricks", () => {
     const s = normalizeOfficialSettings({
-      version: 2,
+      version: 3,
       preset: "evil",
       mode: "bad",
       sites: { bad: { preset: "evil", mode: "jieba" } },

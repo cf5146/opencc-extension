@@ -26,7 +26,7 @@
     "dist": "npm run zip:chrome && npm run zip:firefox && npm run zip:edge",
     "package:built": "node scripts/package-built.mjs",
     "postinstall": "wxt prepare",
-    "lint": "eslint src entrypoints wxt.config.ts --ext .ts,.js,.mjs",
+    "lint": "eslint src entrypoints scripts public/opencc wxt.config.ts --ext .ts,.js,.mjs,.cjs",
     "typecheck": "tsc --noEmit",
     "format": "prettier . --write",
     "format:check": "prettier . --check",

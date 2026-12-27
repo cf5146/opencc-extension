@@ -1,11 +1,11 @@
-export { createBrowserPlatform } from './browser-platform.js';
-export { PlatformError } from './types.js';
+export { createBrowserPlatform, isOwnExtensionPage } from "./browser-platform.js";
+export { PlatformError } from "./types.js";
 export type {
-  ActionPort,
   ActiveTab,
   ContextMenuClickInfo,
   ContextMenusPort,
   ExtensionPlatform,
+  InjectContentScriptOptions,
   MessageSender,
   PlatformErrorCode,
   RuntimeManifest,
@@ -15,4 +15,5 @@ export type {
   StorageChange,
   StoragePort,
   TabsPort,
-} from './types.js';
+  TabsSendOptions,
+} from "./types.js";

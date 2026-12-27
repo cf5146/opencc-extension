@@ -1,5 +1,5 @@
 import { loadSettings, mutateSettings, subscribeSettings } from "../../src/application/official/store.js";
-import { PRESETS } from "../../src/application/official/settings.js";
+import { ALL_PRESETS } from "../../src/application/official/settings.js";
 const list = document.getElementById("site-rules")!,
   status = document.getElementById("status")!;
 let alive = true,
@@ -13,7 +13,9 @@ const render = async () => {
     for (const [host, options] of Object.entries(s.sites)) {
       const li = document.createElement("li"),
         button = document.createElement("button");
-      li.append(document.createTextNode(`${host} — ${PRESETS[options.preset]} / ${options.mode} `));
+      li.append(
+        document.createTextNode(`${host} — ${ALL_PRESETS[options.preset] ?? options.preset} / ${options.mode} `),
+      );
       button.type = "button";
       button.textContent = "移除";
       button.setAttribute("aria-label", `移除 ${host} 的自動轉換`);

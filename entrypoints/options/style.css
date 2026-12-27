@@ -21,47 +21,9 @@ h1 {
   font-size: 28px;
   margin: 0;
 }
-h2 {
-  font-size: 19px;
-  margin: 0 0 10px;
-}
 p {
   margin: 8px 0 14px;
   color: light-dark(#4d5b6d, #b7c3d4);
-}
-section {
-  padding: 20px;
-  margin: 20px 0;
-  background: light-dark(#fff, #202733);
-  border: 1px solid light-dark(#d6dde7, #3b4553);
-  border-radius: 10px;
-}
-label {
-  display: block;
-  font-weight: 600;
-}
-.checkbox {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-input {
-  width: 17px;
-  height: 17px;
-}
-textarea {
-  display: block;
-  width: 100%;
-  min-height: 180px;
-  resize: vertical;
-  padding: 12px;
-  font:
-    14px/1.6 ui-monospace,
-    monospace;
-  color: inherit;
-  background: light-dark(#fff, #151d29);
-  border: 1px solid light-dark(#9aa8ba, #67788f);
-  border-radius: 6px;
 }
 button {
   font: inherit;
@@ -75,15 +37,6 @@ button {
 button:disabled {
   opacity: 0.55;
   cursor: default;
-}
-#save {
-  background: #245ac1;
-  border-color: #245ac1;
-  color: white;
-}
-.actions {
-  display: flex;
-  gap: 10px;
 }
 output {
   display: block;
@@ -99,7 +52,4 @@ li button {
 :focus-visible {
   outline: 3px solid light-dark(#2e68ce, #a5c7ff);
   outline-offset: 2px;
-}
-[hidden] {
-  display: none !important;
 }
