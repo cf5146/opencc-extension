@@ -16,8 +16,8 @@ Chrome/Edge require `runtime.getContexts` (116+). Local runtime checks cover Mic
 
 ## 轉換設定 / Conversion options
 
-本專案定義 **11 種中文預設組態**（並對上游 OpenCC 1.4.2 未提供 `*_jieba.json` 的 5 種組態鎖定為 `mmseg`）。目前預設套件隨附前 5 種已鎖定雜湊之組態；待透過 [build-official-engine.yml](./.github/workflows/build-official-engine.yml) 重建並更新鎖定檔後，即可啟用完整 11 種組態：
-The codebase defines **11 Chinese presets**, locking the 5 presets that lack upstream `*_jieba.json` in OpenCC 1.4.2 to `mmseg`. Currently bundled engine assets ship the hash-locked 5-preset set; staging the artifact from [build-official-engine.yml](./.github/workflows/build-official-engine.yml) activates all 11 presets:
+本專案隨附 **11 種官方中文預設組態（共 17 組設定檔）**，並對上游 OpenCC 1.4.2 未提供 `*_jieba.json` 的 5 種組態鎖定為 `mmseg`（採用 16 MiB 初始線性記憶體 `-O2` WASM 引擎）：
+The extension bundles **11 Chinese presets (17 official configurations)** with the 16 MiB `-O2` WASM build, locking the 5 presets that lack upstream `*_jieba.json` in OpenCC 1.4.2 to `mmseg`:
 
 | 預設組態 / Preset | 方向 / Direction                                                    | 上游 Jieba 支援 / Upstream Jieba |
 | ----------------- | ------------------------------------------------------------------- | -------------------------------- |

@@ -7,7 +7,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("wxt/browser", () => ({ browser: fake }));
 import { startPopup } from "../src/application/official/popup.js";
-it("shows five presets, initializes Jieba and never replaces a newer preview with an old response", async () => {
+it("shows all eleven presets, initializes Jieba and never replaces a newer preview with an old response", async () => {
   document.documentElement.innerHTML = fs.readFileSync("entrypoints/popup/index.html", "utf8");
   const s = { version: 3, preset: "s2twp", mode: "jieba", sites: {} };
   fake.storage.local.get.mockResolvedValue({ officialOpenCC: s });
@@ -18,7 +18,7 @@ it("shows five presets, initializes Jieba and never replaces a newer preview wit
   );
   await startPopup();
   expect(document.getElementById("migration")).toBeNull();
-  expect(document.querySelectorAll("#preset option")).toHaveLength(5);
+  expect(document.querySelectorAll("#preset option")).toHaveLength(11);
   expect((document.getElementById("mode") as HTMLSelectElement).value).toBe("jieba");
   const input = document.getElementById("textbox") as HTMLTextAreaElement;
   input.value = "汉";
@@ -94,7 +94,7 @@ it("removing a site override renders and previews the effective default settings
   );
   window.dispatchEvent(new Event("pagehide"));
 });
-it("locks mode to mmseg when a non-Jieba preset is added to options", async () => {
+it("locks mode to mmseg when selecting a non-Jieba preset and restores mode for Jieba presets", async () => {
   document.documentElement.innerHTML = fs.readFileSync("entrypoints/popup/index.html", "utf8");
   let state: any = { version: 3, preset: "s2twp", mode: "jieba", sites: {} };
   fake.storage.local.get.mockResolvedValue({ officialOpenCC: state });
@@ -109,16 +109,12 @@ it("locks mode to mmseg when a non-Jieba preset is added to options", async () =
   await new Promise((r) => setTimeout(r, 0));
   const preset = document.getElementById("preset") as HTMLSelectElement,
     mode = document.getElementById("mode") as HTMLSelectElement;
-  const option = document.createElement("option");
-  option.value = "t2s";
-  option.textContent = "繁體 → 簡體";
-  preset.append(option);
   preset.value = "t2s";
   preset.dispatchEvent(new Event("change"));
   expect(mode.disabled).toBe(true);
   expect(mode.value).toBe("mmseg");
   expect(document.getElementById("mode-hint")!.hidden).toBe(false);
-  preset.value = "s2hk";
+  preset.value = "hk2sp";
   preset.dispatchEvent(new Event("change"));
   await vi.waitFor(() => expect(mode.disabled).toBe(false));
   expect(document.getElementById("mode-hint")!.hidden).toBe(true);

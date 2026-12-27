@@ -18,7 +18,19 @@ export type Mode = "jieba" | "mmseg";
 // Verified against upstream BYVoid/OpenCC ver.1.4.2 (plugins/jieba/data/config).
 export const JIEBA_PRESETS: ReadonlySet<Preset> = new Set<Preset>(["s2t", "s2tw", "s2twp", "s2hk", "tw2sp", "hk2sp"]);
 
-export const BUNDLED_PRESETS = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"] as const satisfies readonly Preset[];
+export const BUNDLED_PRESETS = [
+  "s2t",
+  "s2tw",
+  "s2twp",
+  "s2hk",
+  "tw2sp",
+  "t2s",
+  "tw2s",
+  "hk2s",
+  "hk2sp",
+  "t2tw",
+  "t2hk",
+] as const satisfies readonly Preset[];
 
 export type BundledPreset = (typeof BUNDLED_PRESETS)[number];
 
