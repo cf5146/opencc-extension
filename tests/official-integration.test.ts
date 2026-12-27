@@ -42,10 +42,12 @@ describe("official settings", () => {
       "t2tw",
       "t2hk",
     ]);
-    expect(BUNDLED_PRESETS.length).toBeGreaterThanOrEqual(5);
+    expect(BUNDLED_PRESETS).toHaveLength(11);
     expect([...JIEBA_PRESETS].sort()).toEqual(["hk2sp", "s2hk", "s2t", "s2tw", "s2twp", "tw2sp"]);
     expect(supportsJieba("hk2sp")).toBe(true);
+    expect(isOptions({ preset: "hk2sp", mode: "jieba" })).toBe(true);
     expect(supportsJieba("t2s")).toBe(false);
+    expect(isOptions({ preset: "t2s", mode: "mmseg" })).toBe(true);
     expect(supportsJieba("tw2s")).toBe(false);
     expect(supportsJieba("hk2s")).toBe(false);
     expect(supportsJieba("t2tw")).toBe(false);

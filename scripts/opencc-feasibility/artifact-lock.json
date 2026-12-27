@@ -13,17 +13,19 @@
     "python": "3.13.9",
     "cmake": "3.31.10",
     "ninja": "1.13.0",
-    "hostCompiler": "GCC 14 (Debian 13.6 x86_64)"
+    "hostCompiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0 (linux x64)"
   },
   "policy": {
     "includeTofuRiskDictionaries": true,
     "segmentation": ["mmseg", "jieba"],
-    "input": "complete UTF-8 heap buffer; explicit byte length; no chunks or fallback"
+    "input": "complete UTF-8 heap buffer; explicit byte length; no chunks or fallback",
+    "initialMemoryBytes": 16777216,
+    "optLevel": "-O2"
   },
   "adapter": [
     {
       "path": "adapter/CMakeLists.txt",
-      "sha256": "c06889403977d5cbbc2e91f0cc1eccd5bcf55b88ad05fec09c0282ded8ad0ca5"
+      "sha256": "247d2cf9deebe6ca78e255d8065c98ef15357cfcb9e7cae73b2b9829e92ad452"
     },
     {
       "path": "adapter/binding.cpp",
@@ -31,7 +33,7 @@
     },
     {
       "path": "adapter/build.sh",
-      "sha256": "03b2d0dfe70e2e9bfb6e6775a4a0430195b3db4ddfea4bdf98785a116b827937"
+      "sha256": "c8e0d722ac738d8e5d2bf37068463fa81b981e89ff2cb2aba0ed714a72485f60"
     },
     {
       "path": "adapter/plugin-static.cpp",
@@ -45,13 +47,13 @@
   "artifacts": [
     {
       "path": "opencc.mjs",
-      "bytes": 73274,
-      "sha256": "36fb7cc8301e3f6b30ebcf5e52b344232d40fbd44a3810d7c80b237bb6f99b80"
+      "bytes": 73449,
+      "sha256": "53de5acfa2e51890576f36ca4fdfd1390ceb63bfbc915f0ff1f691b046c93da4"
     },
     {
       "path": "opencc.wasm",
-      "bytes": 673054,
-      "sha256": "2536ced30dd10df458dbf0ce73906ff5e114efe2b14b4521982604cd6681d64e"
+      "bytes": 653187,
+      "sha256": "2c4f80bf93f55da710494ddb1e6595423040f9ba32829ccef99c8bfdb827bcbb"
     },
     {
       "path": "runtime.mjs",
@@ -60,6 +62,24 @@
     }
   ],
   "resources": [
+    {
+      "path": "resources/config/hk2s.json",
+      "virtualPath": "/data/config/hk2s.json",
+      "bytes": 952,
+      "sha256": "b5fb0d6447f1f111c02a99f405d678b40a97bf73de0a25000219878994a8da37"
+    },
+    {
+      "path": "resources/config/hk2sp.json",
+      "virtualPath": "/data/config/hk2sp.json",
+      "bytes": 1026,
+      "sha256": "8a36e56922fa67aeaffb7d145520ed302276aaaf3ab05c092a10615eeda8a161"
+    },
+    {
+      "path": "resources/config/hk2sp_jieba.json",
+      "virtualPath": "/data/config/hk2sp_jieba.json",
+      "bytes": 1330,
+      "sha256": "ab652c17f06e6aa928881732cd18c681097bea25be8c8350982ce9d959a0fb5c"
+    },
     {
       "path": "resources/config/s2hk.json",
       "virtualPath": "/data/config/s2hk.json",
@@ -109,6 +129,30 @@
       "sha256": "93d0497eb360e0c941f9196fda193f4fa1a0a0917af2d1625d163af0d3d99f8b"
     },
     {
+      "path": "resources/config/t2hk.json",
+      "virtualPath": "/data/config/t2hk.json",
+      "bytes": 483,
+      "sha256": "8e2336420ed33b6991841921e930414919d922bd287677f5973564c85b6a3c9b"
+    },
+    {
+      "path": "resources/config/t2s.json",
+      "virtualPath": "/data/config/t2s.json",
+      "bytes": 589,
+      "sha256": "96fe5cc374a80ccc49e3370006cce3aefe4af955868ae0b14fb3079ec695be4f"
+    },
+    {
+      "path": "resources/config/t2tw.json",
+      "virtualPath": "/data/config/t2tw.json",
+      "bytes": 481,
+      "sha256": "bdaa75b82ec25daecb3ce376277e90c7c3388eb9345628650c66a804a2772a19"
+    },
+    {
+      "path": "resources/config/tw2s.json",
+      "virtualPath": "/data/config/tw2s.json",
+      "bytes": 950,
+      "sha256": "9bf1810eea822bcdedc0b24b303348d859ecf8307f379c9c2d210428e0620ff9"
+    },
+    {
       "path": "resources/config/tw2sp.json",
       "virtualPath": "/data/config/tw2sp.json",
       "bytes": 1034,
@@ -127,6 +171,12 @@
       "sha256": "4b1faa6649012f524068ec18c0fb520ead343c11cbe0a8e4c8853ca61369d666"
     },
     {
+      "path": "resources/dict/HKPhrasesRev.ocd2",
+      "virtualPath": "/data/dict/HKPhrasesRev.ocd2",
+      "bytes": 6951,
+      "sha256": "f4642fa9e73454ab91e13197ebabcca8343fc042f1997796c5a2cce3ff2bbddd"
+    },
+    {
       "path": "resources/dict/HKVariants.ocd2",
       "virtualPath": "/data/dict/HKVariants.ocd2",
       "bytes": 4957,
@@ -137,6 +187,18 @@
       "virtualPath": "/data/dict/HKVariantsPhrases.ocd2",
       "bytes": 10522,
       "sha256": "80c215b6bef0f324a71340bc21164d063c5540af6f50c07fd1c703af9c1207da"
+    },
+    {
+      "path": "resources/dict/HKVariantsRev.ocd2",
+      "virtualPath": "/data/dict/HKVariantsRev.ocd2",
+      "bytes": 4989,
+      "sha256": "a7b4a063fb5246722762364b0e675247c91fb3a8f195aa741f1459a776d10118"
+    },
+    {
+      "path": "resources/dict/HKVariantsRevPhrases.ocd2",
+      "virtualPath": "/data/dict/HKVariantsRevPhrases.ocd2",
+      "bytes": 10336,
+      "sha256": "93a5a86d77bfa7bfa5fe8aae3ddc1e5d33d9ac5eac3866849c98974fca0938ee"
     },
     {
       "path": "resources/dict/STCharacters.ocd2",

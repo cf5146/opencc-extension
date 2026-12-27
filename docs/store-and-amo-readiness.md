@@ -81,8 +81,8 @@ node scripts/verify-official-assets.mjs firefox
 npm run dist
 ```
 
-- 針對 Firefox AMO 原始碼審查，如須驗證目前隨附之 `public/opencc/engine/opencc.wasm` 來源，請依 `artifact-lock.json` 內記錄的原始 `adapter/CMakeLists.txt` 與 `adapter/build.sh` 雜湊搭配未修改的 `BYVoid/OpenCC ver.1.4.2`（`025f371dc76b598d77384fbdab90c937471844d8`）與 `emsdk 4.0.22` 重建；若要建置新版 11 組態 `-O2`/`-O3` WASM 產物，請參閱 [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md) 與 [build-official-engine.yml](../.github/workflows/build-official-engine.yml)。
-  For Firefox AMO source review, rebuild the currently bundled `public/opencc/engine/opencc.wasm` using unmodified `BYVoid/OpenCC ver.1.4.2` (`025f371dc76b598d77384fbdab90c937471844d8`), `emsdk 4.0.22`, and the exact `adapter/CMakeLists.txt` / `adapter/build.sh` SHA-256 commits recorded in `artifact-lock.json`. See [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md) and [build-official-engine.yml](../.github/workflows/build-official-engine.yml) for the 11-preset `-O2`/`-O3` matrix build workflow.
+- 針對 Firefox AMO 原始碼審查，目前隨附之 `public/opencc/engine/opencc.wasm`（`653,187` bytes，16 MiB 初始記憶體，`-O2`）由 GitHub Actions workflow [build-official-engine.yml](../.github/workflows/build-official-engine.yml) run `52127211557` 以未修改的 `BYVoid/OpenCC ver.1.4.2`（`025f371dc76b598d77384fbdab90c937471844d8`）、`emsdk 4.0.22` 與 `artifact-lock.json` 內記錄之鎖定 `adapter/` 雜湊重現建置，詳細步驟見 [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md)。
+  For Firefox AMO source review, the bundled `public/opencc/engine/opencc.wasm` (`653,187` bytes, 16 MiB initial memory, `-O2`) was built cleanly from unmodified `BYVoid/OpenCC ver.1.4.2` (`025f371dc76b598d77384fbdab90c937471844d8`), `emsdk 4.0.22`, and the exact pinned `adapter/` hashes in `artifact-lock.json` via [build-official-engine.yml](../.github/workflows/build-official-engine.yml) (run `52127211557`); see [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md).
 
 ---
 
@@ -117,7 +117,7 @@ npm run dist
 - **簡短描述**：使用官方 OpenCC 1.4.2 與 WebAssembly Jieba，在本機離線轉換網頁、內嵌框架、選取文字與輸入內容之繁簡中文與區域詞彙。
 - **詳細說明**：
   - 採用官方 BYVoid/OpenCC 1.4.2 引擎、離線詞典與 WASM Jieba 分詞，所有轉換完全在本機瀏覽器執行，不連接外部伺服器、不追蹤瀏覽紀錄。
-  - 提供多組官方中文轉換組態（`s2twp`、`s2tw`、`s2t`、`s2hk`、`tw2sp` 等，支援分詞的組態預設使用 Jieba 並可切換 mmseg；僅支援 mmseg 的組態介面自動鎖定避免誤用）。
+  - 提供 11 組官方中文轉換組態（包含 `s2twp`、`s2tw`、`s2t`、`s2hk`、`tw2sp`、`t2s`、`tw2s`、`hk2s`、`hk2sp`、`t2tw`、`t2hk`；支援分詞的 6 組預設使用 Jieba 並可切換 mmseg，其餘 5 組介面鎖定為 mmseg）。
   - 支援「轉換目前網頁」（含網頁內嵌 HTTP/HTTPS `iframe`）、右鍵選單「轉換選取的中文字」（保留原有標籤與事件處理器）以及彈出視窗即時預覽。
   - 支援免重載頁面切換轉換組態（超過單一 262,144 字元上限的極大節點例外）。
   - 提供逐網站精確主機名稱的 opt-in 自動轉換：子網域與跨源第三方 `iframe` 各自獨立管理。
