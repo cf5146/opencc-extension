@@ -63,12 +63,27 @@ jobs:
       - name: Evaluate parity, size, and warm timing
         env:
           OPT_LABEL: ${{ matrix.opt_level }}
-        run: node scripts/opencc-feasibility/compare-build.mjs --label "$OPT_LABEL" --out "scripts/opencc-feasibility/dist/compare-${OPT_LABEL}.json"
-      - name: Upload candidate bundle and report
+        run: |
+          extra_flag=""
+          if [ "$OPT_LABEL" = "O3" ]; then
+            extra_flag="--allow-parity-failure"
+          fi
+          node scripts/opencc-feasibility/compare-build.mjs \
+            --label "$OPT_LABEL" \
+            --out "${{ runner.temp }}/compare-${OPT_LABEL}.json" \
+            $extra_flag
+      - name: Upload candidate bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: official-engine-${{ matrix.opt_level }}-${{ github.run_id }}
           path: scripts/opencc-feasibility/dist
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload candidate comparison report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: official-engine-report-${{ matrix.opt_level }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/compare-${{ matrix.opt_level }}.json
           if-no-files-found: error
           retention-days: 14
 
@@ -86,19 +101,17 @@ jobs:
       - name: Download O2 candidate report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: official-engine-O2-${{ github.run_id }}
-          pattern: compare-O2.json
-          path: reports
+          name: official-engine-report-O2-${{ github.run_id }}
+          path: reports/O2
       - name: Download O3 candidate report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: official-engine-O3-${{ github.run_id }}
-          pattern: compare-O3.json
-          path: reports
+          name: official-engine-report-O3-${{ github.run_id }}
+          path: reports/O3
       - name: Decide optimization winner (-O2 vs -O3)
         run: |
           node scripts/opencc-feasibility/compare-build.mjs \
-            --compare reports/compare-O2.json reports/compare-O3.json \
+            --compare reports/O2/compare-O2.json reports/O3/compare-O3.json \
             --out engine-comparison-report.json \
             --markdown comparison-summary.md
           cat comparison-summary.md >> "$GITHUB_STEP_SUMMARY"

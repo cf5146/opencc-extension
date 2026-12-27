@@ -1,4 +1,5 @@
 import { it, expect, vi } from "vitest";
+import { createDocumentConverter } from "../src/application/official/document-converter.js";
 import { createPageController } from "../src/application/official/page-controller.js";
 import { normalizeOfficialSettings } from "../src/application/official/settings.js";
 it("stops a pending automatic conversion when a site is disabled", async () => {
@@ -251,7 +252,7 @@ it("batches independent automatically inserted roots without joining their text"
     document,
     async (texts) => {
       requests.push(texts);
-      return texts.map((text) => text.replaceAll("汉", "漢"));
+      return texts.map((text) => text.replaceAll("汉", "漢").replaceAll("简", "簡"));
     },
     () => "https://example.com",
   );
@@ -319,7 +320,7 @@ it("deduplicates child roots when an ancestor is queued later and handles 5000 o
     document,
     async (texts) => {
       requests.push(texts);
-      return texts.map((text) => text.replaceAll("汉", "漢"));
+      return texts.map((text) => text.replaceAll("汉", "漢").replaceAll("简", "簡"));
     },
     () => "https://example.com",
   );
@@ -340,17 +341,92 @@ it("deduplicates child roots when an ancestor is queued later and handles 5000 o
     await vi.waitFor(() => expect(child.textContent).toBe("漢子"));
     expect(requests.flat()).toEqual(["汉子"]);
 
+    // Verify 5000 overlapping child-before-parent dynamic roots deduplicate and convert once.
     requests.length = 0;
-    const frag = document.createDocumentFragment();
-    for (let i = 0; i < 5000; i++) {
-      const p = document.createElement("p");
-      p.textContent = `汉${i}`;
-      frag.append(p);
+    const childFrag = document.createDocumentFragment();
+    const wrapFrag = document.createDocumentFragment();
+    const pairs: Array<{ wrap: HTMLDivElement; child: HTMLSpanElement; extra: HTMLElement }> = [];
+    for (let i = 0; i < 2500; i++) {
+      const child = document.createElement("span");
+      child.textContent = `汉${i}`;
+      childFrag.append(child);
+      const wrap = document.createElement("div");
+      const extra = document.createElement("b");
+      extra.textContent = `简${i}`;
+      pairs.push({ wrap, child, extra });
     }
-    document.body.append(frag);
-    await vi.waitFor(() => expect(document.body.lastChild!.textContent).toBe("漢4999"), { timeout: 5000 });
+    document.body.append(childFrag);
+    await Promise.resolve();
+    for (const pair of pairs) {
+      pair.wrap.append(pair.child, pair.extra);
+      wrapFrag.append(pair.wrap);
+    }
+    document.body.append(wrapFrag);
+    await vi.waitFor(() => expect(pairs[2499]!.extra.textContent).toBe("簡2499"), { timeout: 5000 });
+    expect(pairs[2499]!.child.textContent).toBe("漢2499");
     expect(requests.flat()).toHaveLength(5000);
   } finally {
     controller.dispose();
   }
+});
+it("preserves exact reload-free output when conversion length expands and shrinks across configs", async () => {
+  document.head.innerHTML = "";
+  document.body.innerHTML = "<p id='full'>互联网</p><p id='sel'>前内存後</p>";
+  const fullNode = document.getElementById("full")!.firstChild as Text;
+  const selNode = document.getElementById("sel")!.firstChild as Text;
+  const converter = createDocumentConverter(async (texts, options) =>
+    texts.map((text) => {
+      if (options.preset === "s2twp") return text.replace("互联网", "網際網路").replace("内存", "記憶體");
+      if (options.preset === "s2t") return text.replace("互联网", "互聯網").replace("内存", "內存");
+      return text;
+    }),
+  );
+
+  // Full node expands from 3 chars -> 4 chars, then switches cleanly back to 3 chars without splicing trailing chars.
+  expect(await converter.convert(document.getElementById("full")!, { preset: "s2twp", mode: "jieba" })).toBe(1);
+  expect(fullNode.data).toBe("網際網路");
+  expect(converter.hasConverted(fullNode, { preset: "s2twp", mode: "jieba" })).toBe(true);
+  expect(await converter.convert(document.getElementById("full")!, { preset: "s2t", mode: "mmseg" })).toBe(1);
+  expect(fullNode.data).toBe("互聯網");
+  expect(converter.hasConverted(fullNode, { preset: "s2t", mode: "mmseg" })).toBe(true);
+
+  // Partial selection that expands length (2 -> 3) still allows subsequent full-node conversion of original substring.
+  const range = document.createRange();
+  range.setStart(selNode, 1);
+  range.setEnd(selNode, 3);
+  const sel = globalThis.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  expect(await converter.selection(sel, { preset: "s2twp", mode: "jieba" })).toBe(1);
+  expect(selNode.data).toBe("前記憶體後");
+  expect(await converter.convert(document.getElementById("sel")!, { preset: "s2t", mode: "mmseg" })).toBe(1);
+  expect(selNode.data).toBe("前內存後");
+});
+it("does not flag reload-required for unmodified oversized nodes and preserves originals across full-node selection", async () => {
+  document.head.innerHTML = "";
+  document.body.innerHTML = `<p id="small">软件</p><p id="huge-noop">${"字".repeat(262145)}</p><p id="sel-full">软件</p>`;
+  const converter = createDocumentConverter(async (texts, options) =>
+    texts.map((text) => {
+      if (text.length > 262144) return text;
+      if (options.preset === "s2twp") return text.replaceAll("软件", "軟體");
+      if (options.preset === "s2t") return text.replaceAll("软件", "軟件");
+      return text;
+    }),
+  );
+
+  // Unmodified oversized node plus a small converted node must allow reload-free config switching.
+  expect(await converter.convert(document.body, { preset: "s2twp", mode: "mmseg" })).toBe(2);
+  expect(converter.reloadRequired({ preset: "s2t", mode: "mmseg" })).toBe(false);
+
+  // Full-node selection on an already-converted node must not overwrite captured original ("软件").
+  const selNode = document.getElementById("sel-full")!.firstChild as Text;
+  const range = document.createRange();
+  range.selectNodeContents(selNode);
+  const sel = globalThis.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  expect(await converter.selection(sel, { preset: "s2twp", mode: "mmseg" })).toBe(0);
+
+  expect(await converter.convert(document.getElementById("sel-full")!, { preset: "s2t", mode: "mmseg" })).toBe(1);
+  expect(selNode.data).toBe("軟件");
 });

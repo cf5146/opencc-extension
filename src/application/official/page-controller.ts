@@ -8,6 +8,21 @@ import {
   type ConversionOptions,
 } from "./settings.js";
 
+function deduplicateRoots(queued: ReadonlySet<Node>): Node[] {
+  const result: Node[] = [];
+  for (const node of queued) {
+    let covered = false;
+    for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+      if (queued.has(parent)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) result.push(node);
+  }
+  return result;
+}
+
 export function createPageController(
   doc: Document,
   convert: ConvertBatch,
@@ -46,12 +61,6 @@ export function createPageController(
   const enqueue = (root: Node) => {
     if (root.nodeType !== 1 && root.nodeType !== 3) return;
     for (let p: Node | null = root; p; p = p.parentNode) if (roots.has(p)) return;
-    if (root.nodeType === 1 && roots.size) {
-      const container = root as Element;
-      for (const existing of roots) {
-        if (container.contains(existing)) roots.delete(existing);
-      }
-    }
     roots.add(root);
     if (!busy && timer === undefined) timer = setTimeout(() => void flush(), 20);
   };
@@ -72,7 +81,7 @@ export function createPageController(
         while (roots.size && !disposed && expected === revision && url === getUrl()) {
           const active = auto();
           if (!active || configName(active) !== configName(options)) break;
-          const pending = [...roots];
+          const pending = deduplicateRoots(roots);
           roots.clear();
           await run(pending, options); // NOSONAR S9382: batch roots while preserving individual text boundaries and invalidation checks.
         }

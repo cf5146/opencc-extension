@@ -18,10 +18,12 @@ export type Mode = "jieba" | "mmseg";
 // Verified against upstream BYVoid/OpenCC ver.1.4.2 (plugins/jieba/data/config).
 export const JIEBA_PRESETS: ReadonlySet<Preset> = new Set<Preset>(["s2t", "s2tw", "s2twp", "s2hk", "tw2sp", "hk2sp"]);
 
-export const BUNDLED_PRESETS: readonly Preset[] = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"];
+export const BUNDLED_PRESETS = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"] as const satisfies readonly Preset[];
+
+export type BundledPreset = (typeof BUNDLED_PRESETS)[number];
 
 export const PRESETS = Object.fromEntries(BUNDLED_PRESETS.map((preset) => [preset, ALL_PRESETS[preset]])) as Record<
-  Preset,
+  BundledPreset,
   string
 >;
 
@@ -29,4 +31,5 @@ export const supportsJieba = (preset: Preset): boolean => JIEBA_PRESETS.has(pres
 
 export const isPreset = (value: string): value is Preset => Object.hasOwn(ALL_PRESETS, value);
 
-export const isBundledPreset = (value: string): value is Preset => isPreset(value) && BUNDLED_PRESETS.includes(value);
+export const isBundledPreset = (value: string): value is BundledPreset =>
+  isPreset(value) && (BUNDLED_PRESETS as readonly Preset[]).includes(value);

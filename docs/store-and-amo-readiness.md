@@ -19,9 +19,10 @@ This document organizes checklists, permission justifications, reproducible buil
 ## 2. Manifest 與圖示稽核 / Manifest & Icon Audit
 
 由 [src/build/manifest.ts](../src/build/manifest.ts) 與 [entrypoints/content.ts](../entrypoints/content.ts) 產生的最終 MV3 Manifest 經 `scripts/verify-build-output.mjs` 驗證：
+The final MV3 manifest generated from [src/build/manifest.ts](../src/build/manifest.ts) and [entrypoints/content.ts](../entrypoints/content.ts) is verified by `scripts/verify-build-output.mjs`:
 
-- **圖示 / Icons**：根目錄 `icon.png`（128×128 px，3,056 bytes）同時用於 `icons["128"]` 與 `action.default_icon["128"]`；商店上架表單另需準備高解析宣傳圖與截圖。
-  Root `icon.png` (128×128 px, 3,056 bytes) serves `icons["128"]` and `action.default_icon["128"]`; store dashboards additionally require promotional tiles and screenshots.
+- **圖示 / Icons**：原始碼位於 [public/icon.png](../public/icon.png)（128×128 px，3,056 bytes），建置後輸出至各瀏覽器套件根目錄 `icon.png`，同時用於 `icons["128"]` 與 `action.default_icon["128"]`；商店上架表單另需準備高解析宣傳圖與截圖。
+  Source asset [public/icon.png](../public/icon.png) (128×128 px, 3,056 bytes) is emitted to bundle root `icon.png` for `icons["128"]` and `action.default_icon["128"]`; store dashboards additionally require promotional tiles and screenshots.
 - **內容安全政策 / CSP**：`script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`（不使用 `'unsafe-eval'`、不載入遠端指令碼或 CDN）。
   `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'` (no `'unsafe-eval'`, remote scripts, or CDNs).
 - **Web Accessible Resources**：不宣告（WASM 與詞典只在擴充來源的 Offscreen 或背景頁面執行）。
@@ -34,6 +35,7 @@ This document organizes checklists, permission justifications, reproducible buil
 ## 3. 權限審查說明模板 / Permission Justification Templates
 
 提交各平台審查表單時可直接引用的單一用途說明（詳見 [PRIVACY.md](../PRIVACY.md)）：
+Single-purpose justifications ready for store and AMO review forms (see [PRIVACY.md](../PRIVACY.md) for policy details):
 
 | 權限 / Permission                                                      | 審查說明（繁體中文）                                                                                                                                                                                                                            | Reviewer Justification (English)                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,31 +51,38 @@ This document organizes checklists, permission justifications, reproducible buil
 ## 4. AMO / 商店審查者可重現建置指引 / Reviewer Reproducible Build Instructions
 
 本擴充功能**沒有執行期 npm 相依套件**，所有建置工具固定於 `package-lock.json`，C++／WASM 引擎與詞典固定於 `scripts/opencc-feasibility/artifact-lock.json`：
+This extension has **zero runtime npm dependencies**. All build tooling is pinned in `package-lock.json`, and the bundled C++/WASM engine and dictionaries are pinned in `scripts/opencc-feasibility/artifact-lock.json`:
 
 ```sh
 # 1. 需要 Node.js 24（或 package.json engines 所列版本）
+#    Requires Node.js 24 (or a version matching package.json engines)
 node --version
 
 # 2. 依鎖定檔離線安裝開發建置依賴（停用任意 install 腳本）
+#    Install pinned build dependencies offline without lifecycle scripts and prepare WXT types
 npm ci --ignore-scripts
-npx wxt prepare
+node_modules/.bin/wxt prepare
 
 # 3. 驗證官方 WASM 與資源 SHA-256、品質與所有測試
+#    Verify official WASM/resource SHA-256 hashes, linting, types, and all unit/integration tests
 npm run verify:official
 npm run lint
 npm run typecheck
 npm test
 
 # 4. 建置目標套件並驗證 Manifest 與雜湊
+#    Build target extension package and verify manifest and bundled hashes
 npm run build:firefox
 node scripts/verify-build-output.mjs firefox
 node scripts/verify-official-assets.mjs firefox
 
 # 5. 產生可比對的發佈壓縮包（與 Release ZIP 結構相同）
+#    Produce reproducible distribution ZIP archives matching release packaging
 npm run dist
 ```
 
-- 針對 Firefox AMO 原始碼審查，如須驗證 `public/opencc/engine/opencc.wasm` 來源，請依 [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md) 與 [build-official-engine.yml](../.github/workflows/build-official-engine.yml) 使用未修改的 `BYVoid/OpenCC ver.1.4.2`（`025f371dc76b598d77384fbdab90c937471844d8`）與 `emsdk 4.0.22` 重建。
+- 針對 Firefox AMO 原始碼審查，如須驗證目前隨附之 `public/opencc/engine/opencc.wasm` 來源，請依 `artifact-lock.json` 內記錄的原始 `adapter/CMakeLists.txt` 與 `adapter/build.sh` 雜湊搭配未修改的 `BYVoid/OpenCC ver.1.4.2`（`025f371dc76b598d77384fbdab90c937471844d8`）與 `emsdk 4.0.22` 重建；若要建置新版 11 組態 `-O2`/`-O3` WASM 產物，請參閱 [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md) 與 [build-official-engine.yml](../.github/workflows/build-official-engine.yml)。
+  For Firefox AMO source review, rebuild the currently bundled `public/opencc/engine/opencc.wasm` using unmodified `BYVoid/OpenCC ver.1.4.2` (`025f371dc76b598d77384fbdab90c937471844d8`), `emsdk 4.0.22`, and the exact `adapter/CMakeLists.txt` / `adapter/build.sh` SHA-256 commits recorded in `artifact-lock.json`. See [scripts/opencc-feasibility/README.md](../scripts/opencc-feasibility/README.md) and [build-official-engine.yml](../.github/workflows/build-official-engine.yml) for the 11-preset `-O2`/`-O3` matrix build workflow.
 
 ---
 
@@ -82,15 +91,22 @@ npm run dist
 ### Firefox AMO
 
 - [ ] 使用維護者 AMO 帳號確認並保留獨立識別碼 `opencc-extension@cf5146`（若被佔用須更新 `src/build/manifest.ts` 與測試後再建置）。
+      Verify and claim the configured extension ID `opencc-extension@cf5146` under the maintainer's AMO account (update `src/build/manifest.ts` and tests before rebuilding if taken).
 - [ ] 確認表單中「Does your extension transmit or collect data?」選擇 **No**，與 `data_collection_permissions.required: ["none"]` 一致。
+      Select **No** for "Does your extension transmit or collect data?" in AMO submission metadata to match `data_collection_permissions.required: ["none"]`.
 - [ ] 檢附上述「第 4 節可重現建置指引」作為 Source Code Upload 審查說明（因包含打包與 WASM 產物）。
+      Attach Section 4 ("Reviewer Reproducible Build Instructions") in the AMO Source Code Upload notes for bundled JS and WASM review.
 - [ ] 於目標版號之實際 Firefox 瀏覽器完成手動與 `browser-smoke.yml` 驗證後再發布簽署版本。
+      Complete manual checks and `browser-smoke.yml` verification on the target Firefox release before publishing the signed XPI.
 
 ### Chrome Web Store / Microsoft Edge Add-ons
 
 - [ ] 確認 Single Purpose（單一用途）描述聚焦於「離線中文繁簡與區域詞彙網頁轉換」。
+      Confirm the Single Purpose declaration focuses strictly on offline Chinese script and regional-vocabulary conversion.
 - [ ] 填入第 3 節之權限與廣域主機存取（`http://*/*`、`https://*/*`、`all_frames: true`）合理性說明，並附上 [PRIVACY.md](../PRIVACY.md) 公開隱私政策連結。
+      Provide the Section 3 permission and broad host-access (`http://*/*`, `https://*/*`, `all_frames: true`) justifications together with a public link to [PRIVACY.md](../PRIVACY.md).
 - [ ] 上傳 128×128 圖示、440×280 / 1400×560 宣傳圖及實際擴充功能操作截圖（需顯示彈出視窗與頁面轉換效果）。
+      Upload the 128×128 icon, 440×280 / 1400×560 promotional tiles, and real screenshots showing popup preview and webpage conversion.
 
 ---
 

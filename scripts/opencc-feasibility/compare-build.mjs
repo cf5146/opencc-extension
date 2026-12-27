@@ -12,33 +12,37 @@ export function decideOptimizationWinner(o2Report, o3Report) {
     throw new Error("O2 baseline failed native parity; cannot accept build");
   }
   const o2WasmBytes = Number(o2Report.wasmBytes);
-  const o3WasmBytes = Number(o3Report.wasmBytes);
+  const o3WasmBytes = Number(o3Report?.wasmBytes);
   const o2TotalMs = Number(o2Report.totalWarmMs);
-  const o3TotalMs = Number(o3Report.totalWarmMs);
+  const o3ParityPassed = o3Report?.parityPassed === true;
   if (
     !Number.isFinite(o2WasmBytes) ||
     o2WasmBytes <= 0 ||
     !Number.isFinite(o3WasmBytes) ||
     o3WasmBytes <= 0 ||
     !Number.isFinite(o2TotalMs) ||
-    o2TotalMs <= 0 ||
-    !Number.isFinite(o3TotalMs) ||
-    o3TotalMs <= 0
+    o2TotalMs <= 0
   ) {
     throw new Error("Invalid comparison metrics in candidate reports");
   }
 
   const wasmGrowthRatio = (o3WasmBytes - o2WasmBytes) / o2WasmBytes;
-  const speedupRatio = (o2TotalMs - o3TotalMs) / o2TotalMs;
-  const o3ParityPassed = o3Report.parityPassed === true;
+  const o3TotalMs = Number(o3Report?.totalWarmMs);
+  const validO3Timing = Number.isFinite(o3TotalMs) && o3TotalMs > 0;
+  if (o3ParityPassed && !validO3Timing) {
+    throw new Error("Invalid O3 timing metrics in parity-passing report");
+  }
+  const speedupRatio = validO3Timing ? (o2TotalMs - o3TotalMs) / o2TotalMs : -1;
   const withinSizeCap = wasmGrowthRatio <= 0.15;
-  const faster = speedupRatio >= 0.02;
+  const faster = o3ParityPassed && speedupRatio >= 0.02;
   const winner = o3ParityPassed && withinSizeCap && faster ? "O3" : "O2";
 
   const reasons = [];
-  if (!o3ParityPassed) reasons.push("O3 failed parity");
+  if (!o3ParityPassed) {
+    reasons.push(o3Report?.parityError ? `O3 failed parity (${o3Report.parityError})` : "O3 failed parity");
+  }
   if (!withinSizeCap) reasons.push(`O3 .wasm growth ${(wasmGrowthRatio * 100).toFixed(2)}% exceeds 15% cap`);
-  if (!faster) reasons.push(`O3 speedup ${(speedupRatio * 100).toFixed(2)}% below 2% threshold`);
+  if (o3ParityPassed && !faster) reasons.push(`O3 speedup ${(speedupRatio * 100).toFixed(2)}% below 2% threshold`);
   if (winner === "O3") {
     reasons.push(
       `O3 passed parity with ${(speedupRatio * 100).toFixed(2)}% faster warm time and ${(wasmGrowthRatio * 100).toFixed(2)}% .wasm delta`,
@@ -52,8 +56,8 @@ export function decideOptimizationWinner(o2Report, o3Report) {
     o3WasmBytes,
     wasmGrowthPercent: Number((wasmGrowthRatio * 100).toFixed(2)),
     o2TotalMs: Number(o2TotalMs.toFixed(2)),
-    o3TotalMs: Number(o3TotalMs.toFixed(2)),
-    speedupPercent: Number((speedupRatio * 100).toFixed(2)),
+    o3TotalMs: validO3Timing ? Number(o3TotalMs.toFixed(2)) : null,
+    speedupPercent: validO3Timing ? Number((speedupRatio * 100).toFixed(2)) : null,
     o3ParityPassed,
     withinSizeCap,
     faster,
@@ -65,7 +69,7 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
-async function evaluateCandidate({ label, distDir, outPath }) {
+async function evaluateCandidate({ label, distDir, outPath, allowParityFailure = false }) {
   const require = createRequire(path.join(root, "package.json"));
   const Native = (await import(pathToFileURL(require.resolve("opencc")))).default;
   await import(pathToFileURL(require.resolve("opencc-jieba")));
@@ -91,6 +95,7 @@ async function evaluateCandidate({ label, distDir, outPath }) {
 
   let corpusMatched = 0;
   let longMatched = 0;
+  let parityError = null;
   const timingByConfig = {};
   const fixtures = [
     ["official-testcases.json", "3f8273c5f432090ec1a8a01bd4d545046ad5a28e69eb41a081c5e3e54d3e402b"],
@@ -98,10 +103,16 @@ async function evaluateCandidate({ label, distDir, outPath }) {
   ];
 
   try {
-    for (const [file, expectedHash] of fixtures) {
-      const bytes = await fs.readFile(path.join(root, "fixtures", file));
-      assert.equal(createHash("sha256").update(bytes).digest("hex"), expectedHash);
-      for (const c of parse(bytes.toString()).cases) {
+    const fixturePayloads = await Promise.all(
+      fixtures.map(async ([file, expectedHash]) => {
+        const bytes = await fs.readFile(path.join(root, "fixtures", file));
+        assert.equal(createHash("sha256").update(bytes).digest("hex"), expectedHash);
+        return [file, parse(bytes.toString())];
+      }),
+    );
+
+    for (const [file, parsed] of fixturePayloads) {
+      for (const c of parsed.cases) {
         for (const config of Object.keys(c.expected)) {
           for (const cfg of config.endsWith("_jieba") ? [config] : [config, `${config}_jieba`]) {
             if (!bundledSet.has(cfg)) continue;
@@ -134,6 +145,11 @@ async function evaluateCandidate({ label, distDir, outPath }) {
       }
       timingByConfig[config] = Number(median(samples).toFixed(2));
     }
+  } catch (error) {
+    if (!allowParityFailure || label === "O2") {
+      throw error;
+    }
+    parityError = error instanceof Error ? error.message : String(error);
   } finally {
     engine.close();
   }
@@ -152,7 +168,8 @@ async function evaluateCandidate({ label, distDir, outPath }) {
     configs: bundledConfigs,
     corpusMatched,
     longMatched,
-    parityPassed: corpusMatched >= 779 && longMatched === bundledConfigs.length * 4,
+    parityPassed: parityError === null && corpusMatched >= 779 && longMatched === bundledConfigs.length * 4,
+    parityError,
     timingByConfig,
     totalWarmMs,
   };
@@ -197,7 +214,7 @@ async function main() {
       "",
       `- **Winner**: \`${result.winner}\` (${result.reason})`,
       `- **.wasm size**: O2 = ${result.o2WasmBytes} B, O3 = ${result.o3WasmBytes} B (${result.wasmGrowthPercent >= 0 ? "+" : ""}${result.wasmGrowthPercent}%)`,
-      `- **Warm 100k sum across ${o2.configs.length} configs**: O2 = ${result.o2TotalMs} ms, O3 = ${result.o3TotalMs} ms (${result.speedupPercent >= 0 ? "+" : ""}${result.speedupPercent}%)`,
+      `- **Warm 100k sum across ${o2.configs.length} configs**: O2 = ${result.o2TotalMs} ms, O3 = ${result.o3TotalMs ?? "N/A"} ms (${result.speedupPercent === null ? "N/A" : `${result.speedupPercent >= 0 ? "+" : ""}${result.speedupPercent}%`})`,
       "",
     ].join("\n");
     if (typeof args.get("--markdown") === "string") {
@@ -208,11 +225,12 @@ async function main() {
   }
 
   const label = typeof args.get("--label") === "string" ? args.get("--label") : "O2";
+  const allowParityFailure = Boolean(args.get("--allow-parity-failure"));
   const distDir = path.resolve(typeof args.get("--dist") === "string" ? args.get("--dist") : path.join(root, "dist"));
   const outPath = path.resolve(
     typeof args.get("--out") === "string" ? args.get("--out") : path.join(distDir, `compare-${label}.json`),
   );
-  await evaluateCandidate({ label, distDir, outPath });
+  await evaluateCandidate({ label, distDir, outPath, allowParityFailure });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

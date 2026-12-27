@@ -3,6 +3,7 @@ import { browser } from "wxt/browser";
 import { captureSelection } from "../src/application/official/selection-snapshot.js";
 import { createPageController } from "../src/application/official/page-controller.js";
 import { convertTexts } from "../src/application/official/engine.js";
+import { normalizeOfficialSettings } from "../src/application/official/settings.js";
 import { loadSettings, subscribeSettings } from "../src/application/official/store.js";
 export default defineContentScript({
   matches: ["http://*/*", "https://*/*"], // NOSONAR S5332: browser URL matching metadata; this performs no HTTP request.
@@ -59,7 +60,7 @@ export default defineContentScript({
     };
     browser.runtime.onMessage.addListener(listener);
     const unsubscribe = subscribeSettings(() => {
-      controller.update({ version: 3, preset: "s2twp", mode: "jieba", sites: {} });
+      controller.update(normalizeOfficialSettings(null));
       void refresh();
     });
     void refresh();

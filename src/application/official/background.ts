@@ -31,7 +31,7 @@ function applySettingsChange(settings: OfficialSettings, message: Record<string,
   } else throw new Error("未知的設定要求。");
 }
 
-function parseConversionConfig(cfg: unknown): boolean {
+function isValidConversionConfig(cfg: unknown): boolean {
   if (typeof cfg !== "string") return false;
   const jieba = cfg.endsWith("_jieba");
   const preset = jieba ? cfg.slice(0, -"_jieba".length) : cfg;
@@ -64,7 +64,7 @@ export function startOfficialBackground() {
     if (message.type === "convert-active-tab") return convertActiveTab(platform);
     if (message.type === "official-convert") {
       if (
-        !parseConversionConfig(message.config) ||
+        !isValidConversionConfig(message.config) ||
         !Array.isArray(message.texts) ||
         message.texts.length > MAX_BATCH_TEXTS ||
         message.texts.some((v) => typeof v !== "string")

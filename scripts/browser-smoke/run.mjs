@@ -110,6 +110,13 @@ function findEdgeExecutable() {
   throw new Error("Microsoft Edge executable not found; set EDGE_EXECUTABLE");
 }
 
+function rejectMapPending(pending, message) {
+  for (const [id, entry] of pending) {
+    pending.delete(id);
+    entry.rej(new Error(typeof message === "function" ? message(entry) : message));
+  }
+}
+
 function connectCdp(wsUrl) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
@@ -146,10 +153,7 @@ function connectCdp(wsUrl) {
         return () => listeners.get(method)?.delete(fn);
       },
       close() {
-        for (const [id, entry] of pending) {
-          pending.delete(id);
-          entry.rej(new Error(`CDP closed while waiting for ${entry.method}`));
-        }
+        rejectMapPending(pending, (entry) => `CDP closed while waiting for ${entry.method}`);
         ws.close();
       },
     };
@@ -157,10 +161,7 @@ function connectCdp(wsUrl) {
     ws.addEventListener("open", () => resolve(api));
     ws.addEventListener("error", (event) => reject(new Error(`CDP WebSocket error: ${event.message || "failed"}`)));
     ws.addEventListener("close", () => {
-      for (const [id, entry] of pending) {
-        pending.delete(id);
-        entry.rej(new Error(`CDP WebSocket disconnected during ${entry.method}`));
-      }
+      rejectMapPending(pending, (entry) => `CDP WebSocket disconnected during ${entry.method}`);
     });
     ws.addEventListener("message", (event) => {
       const msg = JSON.parse(String(event.data));
@@ -204,12 +205,40 @@ function getFreePort() {
   });
 }
 
+async function connectRdpSocket(port, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1");
+        const onConnect = () => {
+          socket.off("error", onError);
+          resolve(socket);
+        };
+        const onError = (err) => {
+          socket.off("connect", onConnect);
+          socket.destroy();
+          reject(err);
+        };
+        socket.once("connect", onConnect);
+        socket.once("error", onError);
+      });
+    } catch (err) {
+      lastError = err;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  throw lastError ?? new Error(`Firefox RDP port ${port} unavailable`);
+}
+
 async function installFirefoxTempAddon(port, addonPath) {
-  const socket = net.connect(port, "127.0.0.1");
+  const socket = await connectRdpSocket(port);
   let buffer = Buffer.alloc(0);
   const queue = [];
   let notify;
 
+  socket.on("error", () => {});
   socket.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
     while (true) {
@@ -225,26 +254,37 @@ async function installFirefoxTempAddon(port, addonPath) {
     }
   });
 
-  const nextPacket = () =>
+  const nextPacket = (expectedFrom) =>
     new Promise((res, rej) => {
-      if (queue.length) return res(queue.shift());
-      const timer = setTimeout(() => rej(new Error("Firefox RDP timeout")), 15000);
+      const deadline = Date.now() + 15000;
+      const takeMatching = () => {
+        const idx = queue.findIndex((p) => !expectedFrom || (p.from === expectedFrom && !p.type));
+        if (idx === -1) return undefined;
+        return queue.splice(idx, 1)[0];
+      };
+      const immediate = takeMatching();
+      if (immediate) return res(immediate);
+      const timer = setTimeout(() => {
+        notify = undefined;
+        rej(new Error("Firefox RDP timeout"));
+      }, deadline - Date.now());
       notify = () => {
-        if (!queue.length) return;
+        const match = takeMatching();
+        if (!match) return;
         clearTimeout(timer);
         notify = undefined;
-        res(queue.shift());
+        res(match);
       };
     });
 
   const sendPacket = async (obj) => {
     const body = Buffer.from(JSON.stringify(obj), "utf8");
     socket.write(`${body.length}:${body.toString("utf8")}`);
-    return nextPacket();
+    return nextPacket(obj.to);
   };
 
   try {
-    await nextPacket(); // greeting
+    await nextPacket("root"); // greeting
     const rootResp = await sendPacket({ to: "root", type: "getRoot" });
     const addonsActor = rootResp.addonsActor;
     assert.ok(addonsActor, "Firefox RDP missing addonsActor");
@@ -259,7 +299,25 @@ async function installFirefoxTempAddon(port, addonPath) {
   }
 }
 
-async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameByUrl, close }) {
+async function countBundledPresets(extDir) {
+  const manifest = JSON.parse(await fsp.readFile(path.join(extDir, "opencc/engine/engine-resources.json"), "utf8"));
+  const basePresets = new Set(
+    (manifest.resources || [])
+      .map((resource) => /^\/data\/config\/([^/]+)\.json$/.exec(resource.virtualPath)?.[1])
+      .filter(Boolean)
+      .map((cfg) => (cfg.endsWith("_jieba") ? cfg.slice(0, -"_jieba".length) : cfg)),
+  );
+  return basePresets.size;
+}
+
+async function runExtensionChecks({
+  fixtures,
+  expectedPresetCount,
+  reloadPopup,
+  evalInPopup,
+  evalInFrameByUrl,
+  close,
+}) {
   const checks = [];
   const dbg = process.env.SMOKE_DEBUG === "1" ? (...args) => console.error("[smoke]", ...args) : () => {};
   try {
@@ -304,11 +362,11 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
       await api.tabs.update(${tabId}, { active: true });
       return true;
     })()`);
-    await openUrl();
+    await reloadPopup();
     dbg("wait popup UI ready");
     await waitFor(() =>
       evalInPopup(
-        "document.querySelectorAll('#preset option').length === 5 && !document.getElementById('textbox').disabled",
+        `document.querySelectorAll('#preset option').length === ${expectedPresetCount} && !document.getElementById('textbox').disabled`,
       ),
     );
 
@@ -537,7 +595,15 @@ async function runEdgeCdp(extDir, fixtures) {
     return sessionId;
   };
 
+  const cleanupEdge = async () => {
+    await cdp.send("Browser.close").catch(() => {});
+    cdp.close();
+    proc.kill();
+    await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+  };
+
   try {
+    const expectedPresetCount = await countBundledPresets(extDir);
     cdp.on("Target.detachedFromTarget", ({ targetId, sessionId }) => {
       if (targetId) frameSessions.delete(targetId);
       if (sessionId) {
@@ -632,27 +698,56 @@ async function runEdgeCdp(extDir, fixtures) {
 
     const report = await runExtensionChecks({
       fixtures,
-      openUrl: async () => {
+      expectedPresetCount,
+      reloadPopup: async () => {
         await cdp.send("Page.reload", {}, popupSessionId);
         await waitPopupReady();
       },
       evalInPopup: (expression) => evalInTarget(popupSessionId, expression),
       evalInFrameByUrl,
-      close: async () => {
-        await cdp.send("Browser.close").catch(() => {});
-        cdp.close();
-        proc.kill();
-        await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
-      },
+      close: cleanupEdge,
     });
     return { browser: "edge", driver: "cdp", ...report };
   } catch (error) {
-    await cdp.send("Browser.close").catch(() => {});
-    cdp.close();
-    proc.kill();
-    await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    await cleanupEdge();
     throw error;
   }
+}
+
+async function runPlaywrightSession({
+  browser,
+  driver = "playwright",
+  context,
+  popupUrl,
+  extDir,
+  fixtures,
+  profileDir,
+}) {
+  const expectedPresetCount = await countBundledPresets(extDir);
+  const popupPage = await context.newPage();
+  await popupPage.goto(popupUrl);
+
+  const findFrame = (urlFragment) => {
+    for (const page of context.pages()) {
+      for (const frame of page.frames()) {
+        if (frame.url().includes(urlFragment)) return frame;
+      }
+    }
+    throw new Error(`No frame matching ${urlFragment}`);
+  };
+
+  const report = await runExtensionChecks({
+    fixtures,
+    expectedPresetCount,
+    reloadPopup: () => popupPage.reload(),
+    evalInPopup: (expr) => popupPage.evaluate(expr),
+    evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate(expr),
+    close: async () => {
+      await context.close();
+      await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    },
+  });
+  return { browser, driver, ...report };
 }
 
 async function runPlaywrightBrowser(browser, extDir, fixtures) {
@@ -681,29 +776,7 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
       return undefined;
     });
     const popupUrl = new URL("/popup.html", sw.url()).href;
-    const popupPage = await context.newPage();
-    await popupPage.goto(popupUrl);
-
-    const findFrame = (urlFragment) => {
-      for (const page of context.pages()) {
-        for (const frame of page.frames()) {
-          if (frame.url().includes(urlFragment)) return frame;
-        }
-      }
-      throw new Error(`No frame matching ${urlFragment}`);
-    };
-
-    const report = await runExtensionChecks({
-      fixtures,
-      openUrl: () => popupPage.reload(),
-      evalInPopup: (expr) => popupPage.evaluate(expr),
-      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate(expr),
-      close: async () => {
-        await context.close();
-        await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
-      },
-    });
-    return { browser, driver: "playwright", ...report };
+    return runPlaywrightSession({ browser, context, popupUrl, extDir, fixtures, profileDir });
   }
 
   if (browser === "firefox") {
@@ -718,29 +791,7 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
       },
     });
     const popupUrl = await installFirefoxTempAddon(rdpPort, extDir);
-    const popupPage = await context.newPage();
-    await popupPage.goto(popupUrl);
-
-    const findFrame = (urlFragment) => {
-      for (const page of context.pages()) {
-        for (const frame of page.frames()) {
-          if (frame.url().includes(urlFragment)) return frame;
-        }
-      }
-      throw new Error(`No frame matching ${urlFragment}`);
-    };
-
-    const report = await runExtensionChecks({
-      fixtures,
-      openUrl: () => popupPage.reload(),
-      evalInPopup: (expr) => popupPage.evaluate(expr),
-      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate(expr),
-      close: async () => {
-        await context.close();
-        await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
-      },
-    });
-    return { browser: "firefox", driver: "playwright", ...report };
+    return runPlaywrightSession({ browser: "firefox", context, popupUrl, extDir, fixtures, profileDir });
   }
 
   throw new Error(`Unsupported browser: ${browser}`);
