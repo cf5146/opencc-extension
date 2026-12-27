@@ -7,7 +7,7 @@ import { loadSettings, subscribeSettings } from "../src/application/official/sto
 export default defineContentScript({
   matches: ["http://*/*", "https://*/*"], // NOSONAR S5332: browser URL matching metadata; this performs no HTTP request.
   runAt: "document_idle",
-  allFrames: false,
+  allFrames: true,
   registration: "manifest",
   main(ctx) {
     let alive = true,

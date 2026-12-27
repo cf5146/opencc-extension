@@ -27,7 +27,7 @@ async function createArtifactFixture(version = "1.0.0") {
     content_scripts: [
       {
         matches: ["http://*/*", "https://*/*"],
-        all_frames: false,
+        all_frames: true,
         run_at: "document_idle",
         js: ["content-scripts/content.js"],
       },

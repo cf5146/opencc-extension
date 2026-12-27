@@ -12,7 +12,13 @@ export async function artifactFixture() {
     const manifest = {
       manifest_version: 3,
       version: "1.2.3",
-      permissions: ["storage", "contextMenus", "scripting", "activeTab", ...(browser === "firefox" ? [] : ["offscreen"])],
+      permissions: [
+        "storage",
+        "contextMenus",
+        "scripting",
+        "activeTab",
+        ...(browser === "firefox" ? [] : ["offscreen"]),
+      ],
       host_permissions: [...webMatches],
       icons: { 128: "icon.png" },
       action: { default_popup: "popup.html", default_icon: { 128: "icon.png" } },
@@ -21,7 +27,7 @@ export async function artifactFixture() {
         browser === "firefox"
           ? { scripts: ["background.js"], type: "module" }
           : { service_worker: "background.js", type: "module" },
-      content_scripts: [{ matches: [...webMatches], all_frames: false, run_at: "document_idle", js: ["content.js"] }],
+      content_scripts: [{ matches: [...webMatches], all_frames: true, run_at: "document_idle", js: ["content.js"] }],
       ...(browser === "firefox" ? { browser_specific_settings: { gecko: { id: "fixture@example.org" } } } : {}),
     };
     await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify(manifest));

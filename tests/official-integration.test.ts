@@ -170,3 +170,49 @@ it.each(["move-out", "insert", "reorder"])(
     expect(parent.textContent).toBe(before);
   },
 );
+it("treats externally edited converted nodes as fresh originals and finishes partial selections on full-page re-convert", async () => {
+  const seen: Array<{ config: string; texts: string[] }> = [];
+  const c = createDocumentConverter(async (texts, opts) => {
+    seen.push({ config: opts.preset, texts });
+    return texts.map((t) =>
+      opts.preset === "s2twp" ? t.replaceAll("软件", "軟體") : t.replaceAll("软件", "軟件").replaceAll("新", "NEW"),
+    );
+  });
+  document.body.innerHTML = "<p>前软件後</p>";
+  const p = document.querySelector("p")!;
+  const textNode = p.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(textNode, 1);
+  range.setEnd(textNode, 3);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  expect(await c.selection(sel, { preset: "s2twp", mode: "jieba" })).toBe(1);
+  expect(p.textContent).toBe("前軟體後");
+
+  // Full conversion under s2hk must use the true original "前软件後", not "前軟體後".
+  expect(await c.convert(document.body, { preset: "s2hk", mode: "jieba" })).toBe(1);
+  expect(p.textContent).toBe("前軟件後");
+
+  // External DOM edit resets the node's baseline to the mutated string.
+  textNode.data = "新软件";
+  expect(await c.convert(document.body, { preset: "s2hk", mode: "jieba" })).toBe(1);
+  expect(p.textContent).toBe("NEW軟件");
+  expect(seen).toEqual([
+    { config: "s2twp", texts: ["软件"] },
+    { config: "s2hk", texts: ["前软件後"] },
+    { config: "s2hk", texts: ["新软件"] },
+  ]);
+});
+it("tracks reloadRequired only after converting a node exceeding MAX_ORIGINAL_SNAPSHOT_CHARS", async () => {
+  const c = createDocumentConverter(async (texts) => texts.map((t) => t.replaceAll("汉", "漢")));
+  document.body.innerHTML = `<p>${"汉".repeat(100)}</p>`;
+  await c.convert(document.body, { preset: "s2twp", mode: "jieba" });
+  expect(c.reloadRequired({ preset: "s2hk", mode: "jieba" })).toBe(false);
+
+  document.body.innerHTML = `<p>${"汉".repeat(262145)}</p>`;
+  await c.convert(document.body, { preset: "s2twp", mode: "jieba" });
+  expect(c.reloadRequired({ preset: "s2twp", mode: "jieba" })).toBe(false);
+  expect(c.reloadRequired({ preset: "s2hk", mode: "jieba" })).toBe(true);
+});

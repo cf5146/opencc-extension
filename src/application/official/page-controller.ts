@@ -7,6 +7,7 @@ import {
   type OfficialSettings,
   type ConversionOptions,
 } from "./settings.js";
+
 export function createPageController(
   doc: Document,
   convert: ConvertBatch,
@@ -35,8 +36,7 @@ export function createPageController(
     roots.clear();
     service.cancel();
   };
-  const mismatch = (options: ConversionOptions) =>
-    !!service.appliedConfig && service.appliedConfig !== configName(options);
+  const mismatch = (options: ConversionOptions) => service.reloadRequired(options);
   const run = async (root: Node | Node[], options: ConversionOptions) => {
     if (mismatch(options)) throw new Error("轉換設定已變更，請重新載入頁面後再轉換。");
     const url = getUrl(),
@@ -46,6 +46,12 @@ export function createPageController(
   const enqueue = (root: Node) => {
     if (root.nodeType !== 1 && root.nodeType !== 3) return;
     for (let p: Node | null = root; p; p = p.parentNode) if (roots.has(p)) return;
+    if (root.nodeType === 1 && roots.size) {
+      const container = root as Element;
+      for (const existing of roots) {
+        if (container.contains(existing)) roots.delete(existing);
+      }
+    }
     roots.add(root);
     if (!busy && timer === undefined) timer = setTimeout(() => void flush(), 20);
   };

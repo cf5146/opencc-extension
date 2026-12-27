@@ -17,16 +17,64 @@ it("stops a pending automatic conversion when a site is disabled", async () => {
   expect(document.querySelector("p")!.textContent).toBe("汉字");
   c.dispose();
 });
-it("reports reload instead of applying another config to already converted DOM", async () => {
-  document.body.innerHTML = "<p>汉字</p>";
+it("re-converts a manually converted page without reload using true originals", async () => {
+  document.body.innerHTML = "<p>软件鼠标</p>";
+  const seen: Array<{ config: string; texts: string[] }> = [];
   const c = createPageController(
     document,
-    async (xs) => xs.map((x) => x.replace("汉", "漢")),
+    async (xs, options) => {
+      seen.push({ config: options.preset, texts: xs });
+      return xs.map((x) =>
+        options.preset === "s2twp" ? x.replace("软件鼠标", "軟體滑鼠") : x.replace("软件鼠标", "軟件滑鼠"),
+      );
+    },
     () => "https://example.com",
   );
-  c.update(normalizeOfficialSettings({ version: 2, preset: "s2twp", mode: "jieba" }));
+  c.update(normalizeOfficialSettings({ version: 3, preset: "s2twp", mode: "jieba" }));
+  expect(await c.manual(false)).toMatchObject({ kind: "success", count: 1 });
+  expect(document.querySelector("p")!.textContent).toBe("軟體滑鼠");
+
+  c.update(normalizeOfficialSettings({ version: 3, preset: "s2hk", mode: "jieba" }));
+  expect(await c.manual(false)).toMatchObject({ kind: "success", count: 1 });
+  expect(document.querySelector("p")!.textContent).toBe("軟件滑鼠");
+  expect(seen).toEqual([
+    { config: "s2twp", texts: ["软件鼠标"] },
+    { config: "s2hk", texts: ["软件鼠标"] },
+  ]);
+  c.dispose();
+});
+it("automatically re-converts an auto-enabled page from true originals when site config changes", async () => {
+  document.body.innerHTML = "<p>软件鼠标</p>";
+  const c = createPageController(
+    document,
+    async (xs, options) =>
+      xs.map((x) =>
+        options.preset === "s2twp" ? x.replace("软件鼠标", "軟體滑鼠") : x.replace("软件鼠标", "軟件滑鼠"),
+      ),
+    () => "https://example.com",
+  );
+  c.update(normalizeOfficialSettings({ version: 3, sites: { "example.com": { preset: "s2twp", mode: "jieba" } } }));
+  await vi.waitFor(() => expect(document.querySelector("p")!.textContent).toBe("軟體滑鼠"));
+
+  c.update(normalizeOfficialSettings({ version: 3, sites: { "example.com": { preset: "s2hk", mode: "jieba" } } }));
+  await vi.waitFor(() => expect(document.querySelector("p")!.textContent).toBe("軟件滑鼠"));
+
+  // Disabling auto-conversion stops future updates without reverting already replaced text.
+  c.update(normalizeOfficialSettings({ version: 3, sites: {} }));
+  expect(document.querySelector("p")!.textContent).toBe("軟件滑鼠");
+  c.dispose();
+});
+it("still requires reload when switching config after converting an oversized node above 262144 chars", async () => {
+  const huge = "汉".repeat(262145);
+  document.body.innerHTML = `<p>${huge}</p>`;
+  const c = createPageController(
+    document,
+    async (xs) => xs.map((x) => x.replaceAll("汉", "漢")),
+    () => "https://example.com",
+  );
+  c.update(normalizeOfficialSettings({ version: 3, preset: "s2twp", mode: "jieba" }));
   expect((await c.manual(false)).kind).toBe("success");
-  c.update(normalizeOfficialSettings({ version: 2, preset: "s2hk", mode: "jieba" }));
+  c.update(normalizeOfficialSettings({ version: 3, preset: "s2hk", mode: "jieba" }));
   expect((await c.manual(false)).kind).toBe("reload-required");
   c.dispose();
 });
@@ -128,7 +176,7 @@ it.each(["init-failure", "no-op", "stale-result"])(
     }
   },
 );
-it("retains reload protection when an earlier batch wrote before a later failure", async () => {
+it("allows switching mode cleanly after an earlier batch wrote before a later failure", async () => {
   document.head.innerHTML = "";
   document.body.innerHTML = Array.from({ length: 1025 }, (_, i) => `<span>汉${i}</span>`).join("");
   let calls = 0;
@@ -136,15 +184,17 @@ it("retains reload protection when an earlier batch wrote before a later failure
     if (++calls === 2) throw Error("later batch failed");
     return xs.map((x) => x.replaceAll("汉", "漢"));
   });
-  const initial = normalizeOfficialSettings({ version: 2, preset: "s2twp", mode: "jieba" });
+  const initial = normalizeOfficialSettings({ version: 3, preset: "s2twp", mode: "jieba" });
   try {
     c.update(initial);
     expect((await c.manual(false)).kind).toBe("internal-failure");
     expect(document.body.firstChild!.textContent).toBe("漢0");
     expect(document.body.lastChild!.textContent).toBe("汉1024");
     c.update({ ...initial, mode: "mmseg" });
-    expect((await c.manual(false)).kind).toBe("reload-required");
-    expect(calls).toBe(2);
+    expect((await c.manual(false)).kind).toBe("success");
+    expect(document.body.firstChild!.textContent).toBe("漢0");
+    expect(document.body.lastChild!.textContent).toBe("漢1024");
+    expect(calls).toBe(4);
   } finally {
     c.dispose();
   }
@@ -256,6 +306,50 @@ it("retains nodes added while an automatic batch is in flight", async () => {
     await vi.waitFor(() => expect(added.textContent).toBe("漢乙"));
     expect(document.body.textContent).toBe("漢甲漢乙");
     expect(calls).toBe(2);
+  } finally {
+    controller.dispose();
+  }
+});
+it("deduplicates child roots when an ancestor is queued later and handles 5000 overlapping dynamic roots", async () => {
+  document.head.innerHTML = "";
+  document.body.innerHTML = "";
+  document.documentElement.lang = "zh";
+  const requests: string[][] = [];
+  const controller = createPageController(
+    document,
+    async (texts) => {
+      requests.push(texts);
+      return texts.map((text) => text.replaceAll("汉", "漢"));
+    },
+    () => "https://example.com",
+  );
+  try {
+    controller.update(
+      normalizeOfficialSettings({ version: 3, sites: { "example.com": { preset: "s2twp", mode: "jieba" } } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // Nested child inserted first, then parent container inserted via inner replacement in same turn.
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    child.textContent = "汉子";
+    parent.append(child);
+    document.body.append(child);
+    parent.append(child);
+    document.body.append(parent);
+    await vi.waitFor(() => expect(child.textContent).toBe("漢子"));
+    expect(requests.flat()).toEqual(["汉子"]);
+
+    requests.length = 0;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 5000; i++) {
+      const p = document.createElement("p");
+      p.textContent = `汉${i}`;
+      frag.append(p);
+    }
+    document.body.append(frag);
+    await vi.waitFor(() => expect(document.body.lastChild!.textContent).toBe("漢4999"), { timeout: 5000 });
+    expect(requests.flat()).toHaveLength(5000);
   } finally {
     controller.dispose();
   }

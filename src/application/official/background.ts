@@ -1,6 +1,7 @@
 import { MAX_BATCH_TEXTS } from "./protocol.js";
 import { browser } from "wxt/browser";
 import { createBrowserPlatform, isOwnExtensionPage } from "../../platform/browser-platform.js";
+import { PlatformError } from "../../platform/types.js";
 import { convertActiveTab } from "./tab-conversion.js";
 import { loadSettings } from "./store.js";
 import { SETTINGS_KEY, isRecord, isOptions, normalizeSiteHostname, type OfficialSettings } from "./settings.js";
@@ -42,8 +43,21 @@ export function startOfficialBackground() {
   let writes: Promise<unknown> = Promise.resolve();
   void platform.contextMenus.ensureSelectionMenu().catch(() => {});
   platform.contextMenus.subscribe((info) => {
-    if (info.menuItemId === "convert-selection" && info.tabId !== undefined)
-      void platform.tabs.send(info.tabId, { type: "convert-selection" }).catch(() => {});
+    if (info.menuItemId !== "convert-selection" || info.tabId === undefined) return;
+    const tabId = info.tabId;
+    const sendOptions = typeof info.frameId === "number" ? { frameId: info.frameId } : undefined;
+    void platform.tabs.send(tabId, { type: "convert-selection" }, sendOptions).catch(async (error) => {
+      if (!(error instanceof PlatformError) || error.code !== "no-receiver") return;
+      try {
+        await platform.scripting.injectContentScript(
+          tabId,
+          sendOptions?.frameId !== undefined ? { frameIds: [sendOptions.frameId] } : undefined,
+        );
+        await platform.tabs.send(tabId, { type: "convert-selection" }, sendOptions);
+      } catch {
+        /* Ignore protected or closed frame failures for context-menu selection triggers. */
+      }
+    });
   });
   const handleMessage = (message: unknown, sender: { url?: string; tab?: { id?: number } }) => {
     if (!isRecord(message) || message.target === "opencc-offscreen") return false;
