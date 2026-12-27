@@ -3,14 +3,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+
 const root = path.dirname(fileURLToPath(import.meta.url));
 const source = await fs.realpath(process.argv[2] || path.join(root, "source/OpenCC"));
 // Developer-initiated build: git is resolved from the trusted local toolchain PATH.
 // Keep all subprocess arguments fixed; a selected source directory is only a cwd.
 const git = (args) => execFileSync("git", args, { cwd: source }); // NOSONAR S4036: trusted build tool, never selected by page input.
+const hasGitObject = (spec) => {
+  try {
+    execFileSync("git", ["cat-file", "-e", spec], { cwd: source, stdio: "ignore" }); // NOSONAR S4036: trusted build tool.
+    return true;
+  } catch {
+    return false;
+  }
+};
 const commit = "025f371dc76b598d77384fbdab90c937471844d8";
 if (git(["rev-parse", "HEAD"]).toString("utf8").trim() !== commit) throw new Error("Unexpected source commit");
 if (git(["status", "--porcelain"]).toString("utf8").trim()) throw new Error("Modified official source");
+
 const dist = path.join(root, "dist"),
   resources = [];
 const hash = (b) => createHash("sha256").update(b).digest("hex");
@@ -20,17 +30,25 @@ const visit = (x) => {
   if (x.file) names.add(x.file);
   for (const v of Object.values(x)) visit(v);
 };
+
+const presets = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp", "t2s", "tw2s", "hk2s", "hk2sp", "t2tw", "t2hk"];
+const configEntries = [];
+for (const preset of presets) {
+  configEntries.push({ name: preset, original: `data/config/${preset}.json` });
+  const jiebaOriginal = `plugins/jieba/data/config/${preset}_jieba.json`;
+  if (hasGitObject(`${commit}:${jiebaOriginal}`)) {
+    configEntries.push({ name: `${preset}_jieba`, original: jiebaOriginal });
+  }
+}
+
 await Promise.all(
-  ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"]
-    .flatMap((c) => [c, `${c}_jieba`])
-    .map(async (name) => {
-      const relative = `resources/config/${name}.json`;
-      const original = `${name.endsWith("_jieba") ? "plugins/jieba/data/config" : "data/config"}/${name}.json`;
-      // Git blob bytes are stable across Windows autocrlf and Linux checkouts.
-      const bytes = git(["show", `${commit}:${original}`]);
-      await fs.writeFile(path.join(dist, relative), bytes);
-      visit(JSON.parse(bytes));
-    }),
+  configEntries.map(async ({ name, original }) => {
+    const relative = `resources/config/${name}.json`;
+    // Git blob bytes are stable across Windows autocrlf and Linux checkouts.
+    const bytes = git(["show", `${commit}:${original}`]);
+    await fs.writeFile(path.join(dist, relative), bytes);
+    visit(JSON.parse(bytes));
+  }),
 );
 await Promise.all(
   (await fs.readdir(path.join(dist, "resources/dict")))
@@ -66,6 +84,8 @@ const adapter = await Promise.all(
     return { path: `adapter/${p}`, sha256: hash(b) };
   }),
 );
+const initialMemoryBytes = Number(process.env.OPENCC_INITIAL_MEMORY || 16777216);
+const optLevel = process.env.OPENCC_OPT_LEVEL || "-O2";
 const manifest = {
   schema: 1,
   official: { repository: "https://github.com/BYVoid/OpenCC", tag: "ver.1.4.2", commit, sourceUnmodified: true },
@@ -82,6 +102,8 @@ const manifest = {
     includeTofuRiskDictionaries: true,
     segmentation: ["mmseg", "jieba"],
     input: "complete UTF-8 heap buffer; explicit byte length; no chunks or fallback",
+    initialMemoryBytes,
+    optLevel,
   },
   adapter,
   artifacts,
@@ -91,6 +113,7 @@ await fs.writeFile(path.join(dist, "engine-resources.json"), JSON.stringify(mani
 await fs.rm(path.join(dist, "manifest.json"), { force: true });
 console.log(
   JSON.stringify({
+    configs: configEntries.map((entry) => entry.name),
     resources: resources.length,
     resourceBytes: resources.reduce((n, r) => n + r.bytes, 0),
     artifactBytes: artifacts.reduce((n, r) => n + r.bytes, 0),

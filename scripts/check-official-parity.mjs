@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { verifyOfficialAssets } from "./verify-official-assets.mjs";
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
   poc = path.join(root, "scripts/opencc-feasibility");
 const require = createRequire(path.join(poc, "package.json"));
@@ -18,9 +19,13 @@ assert.equal(
 );
 await verifyOfficialAssets();
 const { loadOpenCC } = await import(pathToFileURL(path.join(root, "public/opencc/engine/runtime.mjs")));
-const engine = await loadOpenCC(),
-  bases = ["s2t", "s2tw", "s2twp", "s2hk", "tw2sp"],
-  cache = new Map();
+const engine = await loadOpenCC();
+const bundledConfigs = engine.manifest.resources
+  .map((resource) => /^\/data\/config\/([^/]+)\.json$/.exec(resource.virtualPath)?.[1])
+  .filter(Boolean)
+  .sort();
+const bundledSet = new Set(bundledConfigs);
+const cache = new Map();
 const reference = (cfg) => {
   if (!cache.has(cfg)) cache.set(cfg, new Native(cfg + ".json", { includeTofuRiskDictionaries: true }));
   return cache.get(cfg);
@@ -42,8 +47,8 @@ try {
   for (const { file, bytes } of loaded) {
     for (const c of parse(bytes.toString()).cases)
       for (const config of Object.keys(c.expected)) {
-        if (!bases.includes(config.replace("_jieba", ""))) continue;
         for (const cfg of config.endsWith("_jieba") ? [config] : [config, config + "_jieba"]) {
+          if (!bundledSet.has(cfg)) continue;
           assert.equal(
             engine.convert(cfg, c.input),
             reference(cfg).convertSync(c.input),
@@ -53,7 +58,7 @@ try {
         }
       }
   }
-  for (const config of bases.flatMap((c) => [c, c + "_jieba"]))
+  for (const config of bundledConfigs)
     for (const chars of [100000, 1000000])
       for (const pattern of ["汉", "勇敢的士兵在软件开发中心使用鼠标，研究生命起源。 OpenCC 😀\n"]) {
         let text = pattern.repeat(Math.ceil(chars / pattern.length)).slice(0, chars);
@@ -69,19 +74,20 @@ try {
           outputBytes: Buffer.byteLength(actual),
         });
       }
-  assert.equal(tested, 779);
-  assert.equal(long.length, 40);
+  assert.ok(tested >= 779, `Expected >= 779 corpus tests, got ${tested}`);
+  assert.equal(long.length, bundledConfigs.length * 4);
   const report = {
     source: "public/opencc/engine",
     nativeVersion: Native.version,
     policy: "includeTofuRiskDictionaries=true",
+    configs: bundledConfigs,
     matched: tested,
     long,
   };
   await fs.mkdir(path.join(root, ".output"), { recursive: true });
   await fs.writeFile(path.join(root, ".output/official-parity.json"), JSON.stringify(report, null, 2));
   console.log(
-    "Bundled official engine: 779/779 native comparisons; all 40 complete 100k/1m long-input comparisons passed.",
+    `Bundled official engine (${bundledConfigs.length} configs): ${tested}/${tested} native comparisons; all ${long.length} complete 100k/1m long-input comparisons passed.`,
   );
 } finally {
   engine.close();

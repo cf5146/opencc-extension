@@ -5,50 +5,46 @@ This document describes the current official OpenCC runtime. See the [contributi
 
 ## 模組責任 / Responsibilities
 
-| 位置 / Location             | 責任 / Responsibility                                                                                                         |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| entrypoints/                | WXT 背景、內容腳本、彈出視窗及設定頁。/ WXT background, content, popup, and options entrypoints.                              |
-| src/application/official/   | 正式產品的設定、訊息、DOM 快照、批次及引擎橋接。/ Production settings, messaging, DOM snapshots, batching, and engine bridge. |
-| public/opencc/              | 隨套件提供的 Worker、host、WASM、模型與聲明。/ Bundled Worker, host, WASM, models, and notices.                               |
-| src/platform/               | 共用瀏覽器 API 邊界。/ Shared browser API boundary.                                                                           |
-| src/build/manifest.ts       | 瀏覽器 Manifest 與權限。/ Browser manifests and permissions.                                                                  |
-| scripts/opencc-feasibility/ | 固定來源重建、參考實作及驗證工具。/ Pinned-source rebuild, reference implementation, and verification tools.                  |
+| 位置 / Location               | 責任 / Responsibility                                                                                                                                                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entrypoints/`                | WXT 背景、內容腳本（`allFrames: true`）、彈出視窗及設定頁。/ WXT background, content (`allFrames: true`), popup, and options entrypoints.                                                                                  |
+| `src/application/official/`   | 正式產品的預設組態清單、設定、主機驗證、多框架分派、訊息、DOM 原文快照、批次及引擎橋接。/ Production presets, settings, hostname helpers, multi-frame tab conversion, DOM original snapshots, batching, and engine bridge. |
+| `public/opencc/`              | 隨套件提供的 Worker、記憶體感知 Host、WASM、模型與聲明。/ Bundled Worker, memory-aware host, WASM, models, and notices.                                                                                                    |
+| `src/platform/`               | 共用瀏覽器 API 邊界與 `frameId`／`listHttpFrameIds` 包裝。/ Shared browser API boundary with `frameId` and `listHttpFrameIds` helpers.                                                                                     |
+| `src/runtime/messages.ts`     | 正式執行期訊息與回應型別定義。/ Typed official runtime request and response contracts.                                                                                                                                     |
+| `src/build/manifest.ts`       | 瀏覽器 Manifest 與權限。/ Browser manifests and permissions.                                                                                                                                                               |
+| `scripts/opencc-feasibility/` | 固定來源重建、優化等級評估、參考實作及驗證工具。/ Pinned-source rebuild, optimization comparator, reference implementation, and verification tools.                                                                        |
+| `scripts/browser-smoke/`      | 跨瀏覽器（Edge／Chromium／Firefox）實機冒煙測試工具。/ Cross-browser live smoke runner for Edge, Chromium, and Firefox.                                                                                                    |
 
-src/application/auto、conversion、runtime、ui 及 src/lib/opencc 等舊同步模組保留作回歸參考；正式入口使用 src/application/official，沒有匯入舊轉換引擎。
-Legacy synchronous modules under src/application/auto, conversion, runtime, ui, and src/lib/opencc remain as regression references. Production entrypoints use src/application/official without importing the old conversion engine.
+舊版同步轉換引擎與控制器模組已全面退役移除。
+Legacy synchronous conversion modules and controllers have been fully retired and removed.
 
 ## 執行路徑與 Manifest / Runtime path and manifest
 
-彈出視窗或內容腳本透過背景送出批次；Chromium 在 offscreen document 中管理序列化 Worker，Firefox 使用背景頁面。Worker 每次保留一組有效組態，組態變更、錯誤或閒置 60 秒後釋放。
-Popup or content code sends batches through the background. Chromium hosts the serialized Worker in an offscreen document; Firefox uses its background page. The Worker holds one active configuration and is reclaimed on configuration changes, errors, or 60 seconds idle.
+彈出視窗或內容腳本透過背景送出批次；Chromium 在 offscreen document 中管理序列化 Worker（具直發快速路徑，僅於尚未建立或接收端遺失時查詢 `runtime.getContexts`），Firefox 使用背景頁面。Worker 每次保留一組有效組態，並在需要時依組態按需掛載設定檔與字典（`mmseg` 完全略過 13.99 MiB Jieba 模型與詞典）。
+Popup or content code sends batches through the background. Chromium hosts the serialized Worker in an offscreen document (with a direct-send fast path that only checks `runtime.getContexts` on cold start or receiver loss); Firefox uses its background page. The Worker holds one active configuration and mounts only the resources referenced by that configuration (`mmseg` skips the 13.99 MiB Jieba files completely).
 
-Chrome／Edge 使用 module service worker，Firefox 使用 module background.scripts。靜態內容腳本於 document_idle 在頂層 HTTP/HTTPS 網頁啟動。手動操作若找不到內容腳本，背景最多補注入一次並重試訊息。
-Chrome/Edge use a module service worker; Firefox uses module background.scripts. Static content scripts start at document_idle on top-level HTTP/HTTPS pages. When a manual request cannot reach a content script, background code attempts one fallback injection and message retry.
+Worker 依模式與記憶體狀態自動回收：`mmseg` 閒置 5 分鐘、正常 `Jieba` 閒置 3 分鐘終止，若 `memoryBytes >= 192 MiB` 則於 15 秒後快速回收；組態變更、錯誤或 120 秒逾時立即終止。
+Workers reclaim memory via mode- and memory-aware idle timeouts: 5 minutes for `mmseg`, 3 minutes for normal Jieba, or 15 seconds when `memoryBytes >= 192 MiB`; configuration switches, errors, or 120 s timeouts terminate immediately.
 
-共用權限為 storage、contextMenus、scripting、activeTab 及 HTTP/HTTPS 主機存取；Chromium 額外使用 offscreen。CSP 允許本機 WASM 編譯，Firefox ID 為 opencc-extension@cf5146。
-Shared permissions are storage, contextMenus, scripting, activeTab, and HTTP/HTTPS host access. Chromium additionally uses offscreen. CSP permits local WASM compilation; the Firefox ID is opencc-extension@cf5146.
+Chrome／Edge 使用 module service worker，Firefox 使用 module `background.scripts`。靜態內容腳本於 `document_idle` 在 HTTP/HTTPS 頂層網頁與內嵌 `iframe`（`all_frames: true`）啟動。手動整頁轉換透過 `scripting.listHttpFrameIds` 彙總可存取框架並僅對缺漏框架補注入一次；右鍵選取轉換則依 `info.frameId` 精準送往目標框架。
+Chrome/Edge use a module service worker; Firefox uses module `background.scripts`. Static content scripts run at `document_idle` across HTTP/HTTPS top-level pages and embedded `iframe`s (`all_frames: true`). Manual active-tab conversion discovers accessible HTTP frames via `scripting.listHttpFrameIds` and injects missing frames at most once; selection context menus target the clicked `info.frameId`.
+
+共用權限為 `storage`、`contextMenus`、`scripting`、`activeTab` 及 HTTP/HTTPS 主機存取；Chromium 額外使用 `offscreen`。CSP 允許本機 WASM 編譯，Firefox ID 為 `opencc-extension@cf5146`。
+Shared permissions are `storage`, `contextMenus`, `scripting`, `activeTab`, and HTTP/HTTPS host access; Chromium adds `offscreen`. CSP permits local WASM compilation, and the Firefox ID is `opencc-extension@cf5146`.
 
 ## 設定、DOM 與快取 / Settings, DOM, and caching
 
-officialOpenCC 第 2 版設定保存預設組態、分詞方式、逐主機組態及移轉提示。舊設定保留但不套用；網站自動轉換必須逐個完全相同的主機名稱啟用。
-Version-2 officialOpenCC settings store the default preset/mode, per-host configurations, and migration notice. Legacy settings remain stored but are not applied. Automatic conversion must be enabled for each exact hostname.
+`officialOpenCC` 第 3 版設定保存預設組態、分詞方式及逐主機組態（無縫沿用第 2 版設定，不再包含移轉提示欄位）。網站自動轉換必須逐個完全相同的主機名稱啟用；同源 `iframe` 會依自身主機名稱自動套用，跨源第三方 `iframe` 須個別啟用。
+Version-3 `officialOpenCC` settings store default preset/mode and per-host configurations (upgrading v2 settings seamlessly without a migration notice). Automatic conversion must be enabled per exact hostname; same-origin `iframe`s match their own hostname automatically while cross-origin `iframe`s remain isolated unless individually enabled.
 
-DOM 轉換擷取原文快照，以批次傳給 Worker；單一 Text 節點不會為批次而拆成多段。提交前重新檢查文字、設定、網址與節點有效性，選取範圍還檢查成員及端點；保留元素與事件處理器。
-DOM conversion captures original snapshots and sends batches to the Worker. Batching does not split an individual Text node. Before writing, it revalidates text, settings, URL, and node state; selections also validate membership and endpoints. Elements and event handlers remain intact.
+DOM 轉換以 `WeakMap` 追蹤最高 `262,144` UTF-16 字元（512 KiB）的節點原文快照與部分選取基準，支援免重載切換轉換組態；若轉換後節點遭外部程式或使用者修改，則以新文字作為新原文。唯有已轉換過超過 `262,144` 字元節點的頁面在切換組態時才退回要求重新載入。
+DOM conversion tracks node originals up to `262,144` UTF-16 chars (512 KiB) in a `WeakMap`, enabling reload-free configuration switching across full-node and selection edits; externally mutated nodes reset to the mutated text as a fresh original. Only pages that converted an oversized (`> 262,144`-char) node require reload when switching configuration.
 
-短文字請求會批次處理，自動轉換根節點會合併待處理工作。頁面本機 LRU 快取依組態與完整原文索引，最多 2,048 筆及約 512 KiB 的鍵／值 UTF-16 大小估計；不跨分頁共用。
-Short-text requests are batched and pending automatic roots are grouped. A page-local LRU cache keys on configuration and exact input, retaining at most 2,048 entries and approximately 512 KiB of estimated UTF-16 key/value storage. It is not shared across tabs.
-
-轉換後切換組態須重新載入頁面。頁面批次失敗時，先前完成的文字保留轉換，待處理原文不變。首次字典初始化及單一大型輸入仍可能耗時；歷史效能資料不是目前或跨瀏覽器保證。
-Changing configuration after conversion requires reloading. On page-batch failure, completed text remains converted and pending originals remain unchanged. Cold dictionary initialization and large inputs can still be costly; historical performance is not a current or cross-browser guarantee.
+批間讓出改採無 4 ms 夾制的 `scheduler.yield()`／`MessageChannel`，自動轉換根節點採雙向祖先／後代去重合併。頁面本機 LRU 快取依組態與原文索引，最多 2,048 筆及約 512 KiB UTF-16 估計大小，不跨分頁共用。
+Inter-batch yields use `scheduler.yield()`/`MessageChannel` to avoid 4 ms nested timer clamping, and `enqueue()` deduplicates dynamic roots bidirectionally. The page-local LRU cache holds up to 2,048 entries / ~512 KiB UTF-16 key+value storage per frame.
 
 ## 引擎維護與驗證 / Engine maintenance and verification
 
-引擎及模型受 scripts/opencc-feasibility/artifact-lock.json 與 manifest 雜湊約束。依[重建指南](./scripts/opencc-feasibility/README.md)準備固定來源與工具鏈，再執行 update:official、verify:official 及 verify:official:parity。
-Engine and models are bound to scripts/opencc-feasibility/artifact-lock.json and manifest hashes. Follow the [rebuild guide](./scripts/opencc-feasibility/README.md) for pinned sources and tools, then run update:official, verify:official, and verify:official:parity.
-
-一般建置只驗證與封裝已提交的引擎，不下載新版字典。刻意更新來源或工具鏈時，須審查鎖定檔、完整輸出比對、邊界測試及瀏覽器驗證，並保留所有第三方授權。
-Normal builds verify and package committed engine files without downloading newer dictionaries. Intentional source/tool updates require lock review, full-output parity, boundary tests, browser checks, and preserved third-party notices.
-
-CI 的 verify 工作檢查三個瀏覽器的建置與雜湊；official-parity 工作在 Windows 比對固定原生參考。文件中的歷史測試數與瀏覽器測量不取代本次執行結果。
-CI’s verify job checks all three browser builds and hashes; official-parity compares the pinned native reference on Windows. Historical test counts and browser measurements do not replace results from the current run.
+引擎及模型受 `scripts/opencc-feasibility/artifact-lock.json` 與 `engine-resources.json` 雜湊約束。透過 [.github/workflows/build-official-engine.yml](./.github/workflows/build-official-engine.yml) 可在 GitHub Actions Linux 上以 `INITIAL_MEMORY=16 MiB` 建置 `-O2`／`-O3` 候選並比對 11 種官方組態的原生 parity 與速度，或於本機執行 `npm run update:official`、`verify:official` 與 `verify:official:parity`。
+Engine binaries and models are pin-locked via `scripts/opencc-feasibility/artifact-lock.json` and `engine-resources.json`. [.github/workflows/build-official-engine.yml](./.github/workflows/build-official-engine.yml) supports remote Linux rebuilds (`INITIAL_MEMORY=16 MiB`, `-O2` vs `-O3`, 11-preset parity + timing comparison) alongside local `update:official`, `verify:official`, and `verify:official:parity`.

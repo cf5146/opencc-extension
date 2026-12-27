@@ -26,7 +26,7 @@
   "adapter": [
     {
       "path": "adapter/CMakeLists.txt",
-      "sha256": "c06889403977d5cbbc2e91f0cc1eccd5bcf55b88ad05fec09c0282ded8ad0ca5"
+      "sha256": "9ec1ec59af3476cb4d7583f431dcc99ed52e12f00cc879667417be1eea8c779b"
     },
     {
       "path": "adapter/binding.cpp",
@@ -34,7 +34,7 @@
     },
     {
       "path": "adapter/build.sh",
-      "sha256": "03b2d0dfe70e2e9bfb6e6775a4a0430195b3db4ddfea4bdf98785a116b827937"
+      "sha256": "c8e0d722ac738d8e5d2bf37068463fa81b981e89ff2cb2aba0ed714a72485f60"
     },
     {
       "path": "adapter/plugin-static.cpp",
