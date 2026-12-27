@@ -34,19 +34,19 @@ function createFixtureServers() {
     "/parent.html": `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>软件测试母页</title></head>
 <body>
-  <p id="main-text">勇敢的士兵在软件开发中心使用鼠标。</p>
+  <p id="main-text">开发人员在软件开发中心使用鼠标。</p>
   <p id="sel-host">前软件<b>字</b>後</p>
   <iframe id="same-frame" src="/child-same.html"></iframe>
   <iframe id="cross-frame" src="CROSS_ORIGIN_URL/child-cross.html"></iframe>
 </body></html>`,
     "/child-same.html": `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>同源子頁</title></head>
-<body><p id="same-text">勇敢的士兵在软件开发中心使用鼠标。</p></body></html>`,
+<body><p id="same-text">开发人员在软件开发中心使用鼠标。</p></body></html>`,
   };
   const crossPages = {
     "/child-cross.html": `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>跨源子頁</title></head>
-<body><p id="cross-text">勇敢的士兵在软件开发中心使用鼠标。</p></body></html>`,
+<body><p id="cross-text">开发人员在软件开发中心使用鼠标。</p></body></html>`,
   };
 
   let crossOriginUrl = "";
@@ -83,7 +83,16 @@ function createFixtureServers() {
       crossHost: "localhost",
       mainHost: "127.0.0.1",
       close: async () => {
-        await Promise.all([new Promise((r) => main.server.close(r)), new Promise((r) => cross.server.close(r))]);
+        await Promise.all([
+          new Promise((r) => {
+            main.server.closeAllConnections?.();
+            main.server.close(r);
+          }),
+          new Promise((r) => {
+            cross.server.closeAllConnections?.();
+            cross.server.close(r);
+          }),
+        ]);
       },
     };
   })();
@@ -109,11 +118,25 @@ function connectCdp(wsUrl) {
     const listeners = new Map();
 
     const api = {
-      send(method, params = {}, sessionId = undefined) {
+      send(method, params = {}, sessionId = undefined, timeoutMs = 30000) {
         const id = nextId++;
         const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
         return new Promise((res, rej) => {
-          pending.set(id, { res, rej, method });
+          const timer = setTimeout(() => {
+            pending.delete(id);
+            rej(new Error(`CDP timeout (${timeoutMs}ms) on ${method}`));
+          }, timeoutMs);
+          pending.set(id, {
+            res: (val) => {
+              clearTimeout(timer);
+              res(val);
+            },
+            rej: (err) => {
+              clearTimeout(timer);
+              rej(err);
+            },
+            method,
+          });
           ws.send(JSON.stringify(payload));
         });
       },
@@ -123,12 +146,22 @@ function connectCdp(wsUrl) {
         return () => listeners.get(method)?.delete(fn);
       },
       close() {
+        for (const [id, entry] of pending) {
+          pending.delete(id);
+          entry.rej(new Error(`CDP closed while waiting for ${entry.method}`));
+        }
         ws.close();
       },
     };
 
     ws.addEventListener("open", () => resolve(api));
     ws.addEventListener("error", (event) => reject(new Error(`CDP WebSocket error: ${event.message || "failed"}`)));
+    ws.addEventListener("close", () => {
+      for (const [id, entry] of pending) {
+        pending.delete(id);
+        entry.rej(new Error(`CDP WebSocket disconnected during ${entry.method}`));
+      }
+    });
     ws.addEventListener("message", (event) => {
       const msg = JSON.parse(String(event.data));
       if (msg.id) {
@@ -151,6 +184,7 @@ async function waitFor(fn, timeoutMs = 15000, stepMs = 50) {
     try {
       const val = await fn();
       if (val) return val;
+      lastErr = undefined;
     } catch (e) {
       lastErr = e;
     }
@@ -227,8 +261,10 @@ async function installFirefoxTempAddon(port, addonPath) {
 
 async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameByUrl, close }) {
   const checks = [];
+  const dbg = process.env.SMOKE_DEBUG === "1" ? (...args) => console.error("[smoke]", ...args) : () => {};
   try {
     // Wait for extension context readiness and clear storage.
+    dbg("clear storage");
     await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       await api.storage.local.clear();
@@ -236,6 +272,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     })()`);
 
     // Open a clean target tab and wait for all frames to finish loading.
+    dbg("create target tab", fixtures.parentUrl);
     const tabInfo = await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       const tab = await api.tabs.create({ url: ${JSON.stringify(fixtures.parentUrl)}, active: true });
@@ -243,6 +280,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     })()`);
     const tabId = tabInfo.id;
 
+    dbg("wait frames ready", tabId);
     await waitFor(async () => {
       const parentReady = await evalInFrameByUrl(
         fixtures.parentUrl,
@@ -260,12 +298,14 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     });
 
     // Wait for active tab query to target the fixture tab on reload.
+    dbg("activate tab and reload popup");
     await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       await api.tabs.update(${tabId}, { active: true });
       return true;
     })()`);
     await openUrl();
+    dbg("wait popup UI ready");
     await waitFor(() =>
       evalInPopup(
         "document.querySelectorAll('#preset option').length === 5 && !document.getElementById('textbox').disabled",
@@ -273,6 +313,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     );
 
     // 1. Popup preview
+    dbg("check 1: popup-preview");
     const previewResult = await evalInPopup(`(async () => {
       const input = document.getElementById('textbox');
       const result = document.getElementById('result');
@@ -288,6 +329,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     checks.push({ name: "popup-preview", pass: previewResult === "漢字", output: previewResult });
 
     // 2. Strict-CSP page conversion (includes <title>, main frame, and both iframes via convert-active-tab)
+    dbg("check 2: strict-csp-page-conversion");
     const convertResp = await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
@@ -308,13 +350,14 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
       pass:
         convertResp?.kind === "success" &&
         strictTitle === "軟體測試母頁" &&
-        strictText === "勇敢的士兵在軟體開發中心使用滑鼠。",
+        strictText === "開發人員在軟體開發中心使用滑鼠。",
       response: convertResp,
       strictTitle,
       strictText,
     });
 
     // 3. Reload-free config switching (switch s2twp_jieba -> s2t mmseg without reloading target page!)
+    dbg("check 3: reload-free-config-switching");
     await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       await api.runtime.sendMessage({ type: 'official-settings', action: 'defaults', options: { preset: 's2t', mode: 'mmseg' } });
@@ -327,15 +370,15 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     const switchedText = await evalInFrameByUrl(fixtures.parentUrl, "document.getElementById('main-text').textContent");
     checks.push({
       name: "reload-free-config-switching",
-      pass: switchResp?.kind === "success" && switchedText === "勇敢的士兵在軟件開發中心使用鼠標。",
+      pass: switchResp?.kind === "success" && switchedText === "開發人員在軟件開發中心使用鼠標。",
       response: switchResp,
       switchedText,
     });
 
     // 4. Iframe manual conversion + cross-origin auto isolation
+    dbg("check 4: iframe-manual-and-cross-origin-auto");
     const manualFramesPass =
-      sameManualText === "勇敢的士兵在軟體開發中心使用滑鼠。" &&
-      crossManualText === "勇敢的士兵在軟體開發中心使用滑鼠。";
+      sameManualText === "開發人員在軟體開發中心使用滑鼠。" && crossManualText === "開發人員在軟體開發中心使用滑鼠。";
 
     await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
@@ -354,9 +397,9 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
       const s = await evalInFrameByUrl("/child-same.html", "document.getElementById('same-text')?.textContent");
       const c = await evalInFrameByUrl("/child-cross.html", "document.getElementById('cross-text')?.textContent");
       return (
-        p === "勇敢的士兵在軟體開發中心使用滑鼠。" &&
-        s === "勇敢的士兵在軟體開發中心使用滑鼠。" &&
-        c === "勇敢的士兵在软件开发中心使用鼠标。"
+        p === "開發人員在軟體開發中心使用滑鼠。" &&
+        s === "開發人員在軟體開發中心使用滑鼠。" &&
+        c === "开发人员在软件开发中心使用鼠标。"
       );
     });
     const autoParent = await evalInFrameByUrl(fixtures.parentUrl, "document.getElementById('main-text').textContent");
@@ -366,9 +409,9 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
       name: "iframe-manual-and-cross-origin-auto",
       pass:
         manualFramesPass &&
-        autoParent === "勇敢的士兵在軟體開發中心使用滑鼠。" &&
-        autoSame === "勇敢的士兵在軟體開發中心使用滑鼠。" &&
-        autoCross === "勇敢的士兵在软件开发中心使用鼠标。",
+        autoParent === "開發人員在軟體開發中心使用滑鼠。" &&
+        autoSame === "開發人員在軟體開發中心使用滑鼠。" &&
+        autoCross === "开发人员在软件开发中心使用鼠标。",
       manualFramesPass,
       autoParent,
       autoSame,
@@ -376,6 +419,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     });
 
     // 5. Selection conversion preserves element identity
+    dbg("check 5: selection-conversion-preserves-element");
     await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
       await api.runtime.sendMessage({ type: 'official-settings', action: 'site', hostname: ${JSON.stringify(fixtures.mainHost)}, options: null });
@@ -420,6 +464,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     });
 
     // 6. mmseg on-demand resource loading & direct conversion
+    dbg("check 6: mmseg-on-demand-resource-loading");
     const t0 = Date.now();
     const mmsegResp = await evalInPopup(`(async () => {
       const api = globalThis.browser ?? globalThis.chrome;
@@ -440,6 +485,7 @@ async function runExtensionChecks({ fixtures, openUrl, evalInPopup, evalInFrameB
     validateSmokeReport(report);
     return report;
   } finally {
+    dbg("closing browser");
     await close();
   }
 }
@@ -455,9 +501,8 @@ async function runEdgeCdp(extDir, fixtures) {
       "--no-default-browser-check",
       "--disable-gpu",
       "--remote-debugging-port=0",
+      "--enable-unsafe-extension-debugging",
       `--user-data-dir=${profileDir}`,
-      `--disable-extensions-except=${extDir}`,
-      `--load-extension=${extDir}`,
       "about:blank",
     ],
     { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
@@ -493,16 +538,21 @@ async function runEdgeCdp(extDir, fixtures) {
   };
 
   try {
-    await cdp.send("Target.setDiscoverTargets", { discover: true });
-    const extTarget = await waitFor(async () => {
-      const { targetInfos } = await cdp.send("Target.getTargets");
-      return targetInfos.find((t) => t.url.startsWith("chrome-extension://") && t.url.includes("background"));
+    cdp.on("Target.detachedFromTarget", ({ targetId, sessionId }) => {
+      if (targetId) frameSessions.delete(targetId);
+      if (sessionId) {
+        for (const [id, sid] of frameSessions) {
+          if (sid === sessionId) frameSessions.delete(id);
+        }
+      }
     });
-    const extOrigin = new URL(extTarget.url).origin;
-    const popupUrl = `${extOrigin}/popup.html`;
+    await cdp.send("Target.setDiscoverTargets", { discover: true });
+    const { id: extId } = await cdp.send("Extensions.loadUnpacked", { path: extDir });
+    const popupUrl = `chrome-extension://${extId}/popup.html`;
     const created = await cdp.send("Target.createTarget", { url: popupUrl });
     popupTargetId = created.targetId;
     popupSessionId = await attachTarget(popupTargetId);
+    await cdp.send("Page.enable", {}, popupSessionId);
 
     const evalInTarget = async (sessionId, expression) => {
       const res = await cdp.send(
@@ -520,58 +570,76 @@ async function runEdgeCdp(extDir, fixtures) {
       return res.result?.value;
     };
 
+    const waitPopupReady = () =>
+      waitFor(() =>
+        evalInTarget(
+          popupSessionId,
+          `location.href.startsWith(${JSON.stringify(popupUrl)}) && document.readyState === "complete" && Boolean((globalThis.browser ?? globalThis.chrome)?.storage?.local)`,
+        ),
+      );
+    await waitPopupReady();
+
     const evalInFrameByUrl = async (urlFragment, expression) => {
       const { targetInfos } = await cdp.send("Target.getTargets");
       // For same-origin/cross-origin iframes in CDP, pages and OOPiFs appear as page/iframe targets,
       // while same-origin iframes live inside the parent target's Page.getFrameTree.
+      let lastError;
       for (const t of targetInfos.filter((x) => x.type === "page" || x.type === "iframe")) {
         if (!t.url.startsWith("http://")) continue;
-        if (!frameSessions.has(t.targetId)) {
-          frameSessions.set(t.targetId, await attachTarget(t.targetId));
-          await cdp.send("Page.enable", {}, frameSessions.get(t.targetId));
-        }
-        const sid = frameSessions.get(t.targetId);
-        if (t.url.includes(urlFragment)) {
-          return evalInTarget(sid, expression);
-        }
-        const tree = await cdp.send("Page.getFrameTree", {}, sid);
-        const findFrame = (node) => {
-          if (node.frame?.url?.includes(urlFragment)) return node.frame.id;
-          for (const child of node.childFrames || []) {
-            const match = findFrame(child);
-            if (match) return match;
+        try {
+          if (!frameSessions.has(t.targetId)) {
+            frameSessions.set(t.targetId, await attachTarget(t.targetId));
+            await cdp.send("Page.enable", {}, frameSessions.get(t.targetId));
           }
-          return undefined;
-        };
-        const frameId = findFrame(tree.frameTree);
-        if (frameId) {
-          const { executionContextId } = await cdp.send(
-            "Page.createIsolatedWorld",
-            { frameId, worldName: "smoke-inspect", grantUniveralAccess: true },
-            sid,
-          );
-          const res = await cdp.send(
-            "Runtime.evaluate",
-            { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true },
-            sid,
-          );
-          if (res.exceptionDetails) {
-            throw new Error(res.exceptionDetails.exception?.description || "CDP frame eval failed");
+          const sid = frameSessions.get(t.targetId);
+          if (t.url.includes(urlFragment)) {
+            return await evalInTarget(sid, expression);
           }
-          return res.result?.value;
+          if (t.type !== "page") continue;
+          const tree = await cdp.send("Page.getFrameTree", {}, sid);
+          const findFrame = (node) => {
+            if (node.frame?.url?.includes(urlFragment)) return node.frame.id;
+            for (const child of node.childFrames || []) {
+              const match = findFrame(child);
+              if (match) return match;
+            }
+            return undefined;
+          };
+          const frameId = findFrame(tree.frameTree);
+          if (frameId) {
+            const { executionContextId } = await cdp.send(
+              "Page.createIsolatedWorld",
+              { frameId, worldName: "smoke-inspect", grantUniversalAccess: true },
+              sid,
+            );
+            const res = await cdp.send(
+              "Runtime.evaluate",
+              { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true },
+              sid,
+            );
+            if (res.exceptionDetails) {
+              throw new Error(res.exceptionDetails.exception?.description || "CDP frame eval failed");
+            }
+            return res.result?.value;
+          }
+        } catch (error) {
+          lastError = error;
+          frameSessions.delete(t.targetId);
         }
       }
-      throw new Error(`No CDP target or frame matching ${urlFragment}`);
+      throw lastError ?? new Error(`No CDP target or frame matching ${urlFragment}`);
     };
 
     const report = await runExtensionChecks({
       fixtures,
       openUrl: async () => {
         await cdp.send("Page.reload", {}, popupSessionId);
+        await waitPopupReady();
       },
       evalInPopup: (expression) => evalInTarget(popupSessionId, expression),
       evalInFrameByUrl,
       close: async () => {
+        await cdp.send("Browser.close").catch(() => {});
         cdp.close();
         proc.kill();
         await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
@@ -579,6 +647,7 @@ async function runEdgeCdp(extDir, fixtures) {
     });
     return { browser: "edge", driver: "cdp", ...report };
   } catch (error) {
+    await cdp.send("Browser.close").catch(() => {});
     cdp.close();
     proc.kill();
     await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
@@ -595,14 +664,23 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
   const profileDir = await fsp.mkdtemp(path.join(os.tmpdir(), `opencc-${browser}-smoke-`));
 
   if (browser === "chromium" || browser === "edge") {
+    const expectedName = JSON.parse(await fsp.readFile(path.join(extDir, "manifest.json"), "utf8")).name;
     const context = await pw.chromium.launchPersistentContext(profileDir, {
-      ...(browser === "edge" ? { channel: "msedge" } : {}),
+      channel: browser === "edge" ? "msedge" : "chromium",
       headless: true,
       args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
     });
-    let sw = context.serviceWorkers()[0];
-    sw ??= await context.waitForEvent("serviceworker");
-    const popupUrl = `${new URL(sw.url()).origin}/popup.html`;
+    const sw = await waitFor(async () => {
+      for (const worker of context.serviceWorkers()) {
+        if (new URL(worker.url()).pathname !== "/background.js") continue;
+        const manifestName = await worker
+          .evaluate(() => globalThis.chrome?.runtime?.getManifest?.()?.name)
+          .catch(() => undefined);
+        if (manifestName === expectedName) return worker;
+      }
+      return undefined;
+    });
+    const popupUrl = new URL("/popup.html", sw.url()).href;
     const popupPage = await context.newPage();
     await popupPage.goto(popupUrl);
 
@@ -618,8 +696,8 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
     const report = await runExtensionChecks({
       fixtures,
       openUrl: () => popupPage.reload(),
-      evalInPopup: (expr) => popupPage.evaluate((code) => (0, eval)(code), expr),
-      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate((code) => (0, eval)(code), expr),
+      evalInPopup: (expr) => popupPage.evaluate(expr),
+      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate(expr),
       close: async () => {
         await context.close();
         await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
@@ -655,8 +733,8 @@ async function runPlaywrightBrowser(browser, extDir, fixtures) {
     const report = await runExtensionChecks({
       fixtures,
       openUrl: () => popupPage.reload(),
-      evalInPopup: (expr) => popupPage.evaluate((code) => (0, eval)(code), expr),
-      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate((code) => (0, eval)(code), expr),
+      evalInPopup: (expr) => popupPage.evaluate(expr),
+      evalInFrameByUrl: (urlFragment, expr) => findFrame(urlFragment).evaluate(expr),
       close: async () => {
         await context.close();
         await fsp.rm(profileDir, { recursive: true, force: true }).catch(() => {});
